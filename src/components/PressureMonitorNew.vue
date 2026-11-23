@@ -62,12 +62,20 @@
     </div>
 
     <div class="export-area" ref="exportAreaRef">
-      <!-- 当前压力标题：降压密封模式下隐藏（顶部已有橙色实时压力块） -->
-      <n-space v-if="mode !== 'seal'" align="center">
+      <!-- 顶部操作条（整定压力模式，与校验台软件一致）：橙色实时压力块 + 升压速率 + 抓取进度 -->
+      <div v-if="mode === 'setPressure'" class="live-top">
+        <div class="live-badge">
+          <span class="live-label">实时压力MPa</span>
+          <span class="live-val">{{ displayPressure }}</span>
+        </div>
+        <span class="rise-rate">升压速率：{{ riseRateText }} MPa/s</span>
+        <span v-if="curveProgressText" class="curve-progress">{{ curveProgressText }}</span>
+        <span v-if="isPaused && !isExporting" class="live-paused">(已暂停)</span>
+      </div>
+      <!-- 其他模式（任务栏/预览/评论/设置）：沿用原「当前压力」标题 -->
+      <n-space v-else-if="mode !== 'seal'" align="center">
        <h3 style="color:#000">当前压力 (MPa) <span v-if="isPaused && !isExporting">(已暂停)</span></h3>
        <p style="color:#2b5aa5;font-size:24px;font-weight: bold;">{{ displayPressure }}</p>
-       <span v-if="curveProgressText" class="curve-progress">{{ curveProgressText }}</span>
-       <span v-if="mode === 'setPressure'" class="rise-rate">升压速率：{{ riseRateText }} MPa/s</span>
       </n-space>
       <!-- <div>当前压力 (MPa) <span v-if="isPaused && !isExporting">(已暂停)</span></div>
       <div class="val">{{ displayPressure }}</div> -->
@@ -217,7 +225,7 @@ const qualifiedHigh = computed(() => {
 })
 
 // ================= 整定压力判定 =================
-const emit = defineEmits(['peak-change', 'curves-change'])
+const emit = defineEmits(['peak-change', 'curves-change', 'seal-finished'])
 
 // 整定压力 = 曲线一段时间内压力的最大值（当前任务累计峰值，任务切换或重新校验时清零）
 const peakPressure = ref(null)
@@ -450,11 +458,23 @@ watch(() => props.mode, (m) => {
   }
 })
 
-// 任务切换时清零峰值，重新判定
-watch(() => props.task, () => { peakPressure.value = null })
+// 任务切换时清零峰值，重新判定（同时清空扫描缓冲区，Y 轴棘轮与新任务数据一起重新起步）
+watch(() => props.task, () => {
+  peakPressure.value = null
+  sessionMaxPressure.value = null
+  chartBuffer.fill(null)
+  samplePos = 0
+  resetYAxis()
+})
 
-// 供「重新校验」调用：清零峰值重新记录
-const resetPeak = () => { peakPressure.value = null }
+// 供「重新校验」调用：清零峰值重新记录（同时清空扫描缓冲区，Y 轴棘轮重新起步）
+const resetPeak = () => {
+  peakPressure.value = null
+  sessionMaxPressure.value = null
+  chartBuffer.fill(null)
+  samplePos = 0
+  resetYAxis()
+}
 defineExpose({ resetPeak, deleteCurves })
 
 // ================= 降压密封模式 =================
@@ -476,6 +496,11 @@ const toggleSeal = () => {
     sealRunning.value = true
     sealTimer = setInterval(() => {
       sealElapsed.value = (Date.now() - sealStartAt.value) / 1000
+      // 密封定时时间到（操作设置里的密封定时）→ 自动结束试验并上报（工作流解锁「填写评论」）
+      if (sealElapsed.value >= settingsStore.sealTime) {
+        stopSeal(false)
+        window.$message?.success('密封试验时间到，试验结束')
+      }
     }, 500)
   } else {
     stopSeal(false)
@@ -483,6 +508,7 @@ const toggleSeal = () => {
 }
 
 const stopSeal = (reset = true) => {
+  const wasRunning = sealRunning.value
   sealRunning.value = false
   if (sealTimer) { clearInterval(sealTimer); sealTimer = null }
   if (reset) {
@@ -490,6 +516,9 @@ const stopSeal = (reset = true) => {
     sealElapsed.value = 0
     pressureRate.value = 0
     ratePrevPressure = null
+  } else if (wasRunning) {
+    // 密封试验实际运行后结束（定时到自动停或手动停止）→ 上报结束，主页面解锁「填写评论」
+    emit('seal-finished')
   }
 }
 
@@ -530,16 +559,22 @@ const fixedRangeMax = computed(() => {
   return ch ? ch.value : null
 })
 
+// 本次校验以来的压力最大值（只升不降的棘轮值）：整定压力参考用。
+// 重新校验 / 切换任务时复位，避免上一单的大压力撑住本单的 Y 轴。
+const sessionMaxPressure = ref(null)
+
 // 构造 Y 轴双轴配置（仿压力表盘刻度样式）：
-//   主轴：范围 5 等分 → 6 个主刻度（0、1/5、2/5…满量程），带标签和网格线
-//   副轴：同一范围 25 等分 → 每个主刻度间画 4 个小刻度线，无标签、无网格
-const buildYAxisPair = (minVal, maxVal) => {
-  const span = maxVal - minVal
-  const majorInterval = span / 5
-  // 标签小数位按主刻度间隔自适应，保证各刻度值不重复（3.2→1位，0.32→2位…）
+//   主轴：标注间隔 labelStep（默认 0.2 MPa；跨度大时按 0.2 的整数倍放大避免标签重叠）
+//   副轴：每个标注格之间固定 5 个小刻度（小格 = labelStep ÷ 5），无标签、无网格
+const MAJOR_TICK_STEP = 0.2  // 基础刻度间隔（MPa）
+const MINOR_PER_MAJOR = 5    // 每个标注格之间的小刻度数
+const buildYAxisPair = (minVal, maxVal, labelStep = MAJOR_TICK_STEP) => {
+  const majorInterval = labelStep
+  const minorInterval = majorInterval / MINOR_PER_MAJOR
+  // 标签小数位按标注间隔自适应，最多 2 位（0.2 → 1 位，1 → 0 位）
   const stepStr = String(majorInterval)
   const dot = stepStr.indexOf('.')
-  const decimals = dot === -1 ? 0 : Math.min(stepStr.length - dot - 1, 3)
+  const decimals = dot === -1 ? 0 : Math.min(stepStr.length - dot - 1, 2)
   const major = {
     type: 'value',
     name: '压力(MPa)',
@@ -560,7 +595,7 @@ const buildYAxisPair = (minVal, maxVal) => {
     position: 'left', // 与主轴同侧：小刻度画在最左边
     min: minVal,
     max: maxVal,
-    interval: span / 25,
+    interval: minorInterval, // 每个主刻度格之间 5 个小刻度
     axisLine: { show: false },
     axisTick: { show: true, inside: true, length: 3, lineStyle: { color: '#00FF00' } },
     axisLabel: { show: false },
@@ -621,6 +656,23 @@ const pressureData = []
 const BUFFER_LEN = MAX_POINTS + 1        // 0~100 共 101 个位置
 const chartBuffer = new Array(BUFFER_LEN).fill(null)
 let samplePos = 0                        // 下一个写入位置（= 当前横坐标）
+
+// ================= Y 轴（0 基线 + 峰值棘轮）=================
+// 与校验台软件一致：下界 0，上界 = 本次校验最高压力 × 1.05（0.1 网格），只升不降。
+// 任务切换 / 重新校验时复位，避免上一单的大压力撑住本单 Y 轴。
+const Y_HEADROOM = 1.05   // 峰值上方留白 5%
+let yAxisMax = NEAR_ZERO_AXIS_MAX   // 当前上界（棘轮值）
+let yAxisMin = 0                    // 当前下界（正常 0）
+let yAxisSig = ''                   // 当前轴范围签名，变化时才重设 option
+
+const resetYAxis = () => {
+  yAxisMax = NEAR_ZERO_AXIS_MAX
+  yAxisMin = 0
+  yAxisSig = ''
+  if (chartInstance) {
+    chartInstance.setOption({ yAxis: buildYAxisPair(0, NEAR_ZERO_AXIS_MAX, NEAR_ZERO_AXIS_MAX / 5) })
+  }
+}
 
 
 
@@ -700,11 +752,13 @@ const initChart = () => {
   
   const option = {
     backgroundColor: '#000000',
-    tooltip: { 
+    tooltip: {
       trigger: 'axis',
       axisPointer: {
         type: 'cross',
-        crossStyle: { color: '#00FF00', type: 'dashed', opacity: 0.5 }
+        crossStyle: { color: '#00FF00', type: 'dashed', opacity: 0.5 },
+        // 十字指针在 Y 轴上的跟随标签：固定保留两位小数，避免出现 13.1951515… 这种长浮点
+        label: { formatter: ({ value }) => `${Number(value).toFixed(2)}` }
       },
     },
     legend: { show: false },
@@ -738,8 +792,8 @@ const initChart = () => {
       min: 0,
       max: MAX_POINTS 
     },
-    // Y 轴：主刻度 6 个 + 主刻度间小刻度（压力表盘式），实际范围随量程/数据动态更新
-    yAxis: buildYAxisPair(0, 10),
+    // Y 轴：0 基线下 5 等分布置（上界随峰值棘轮增长），主刻度间带小刻度（压力表盘式）
+    yAxis: buildYAxisPair(0, NEAR_ZERO_AXIS_MAX, NEAR_ZERO_AXIS_MAX / 5),
     // yAxis: {
     //   type: 'value',
     //   name: '压力(MPa)',
@@ -845,6 +899,11 @@ const connectWs = () => {
         peakPressure.value = rawPressure
       }
 
+      // 累计本次校验的最高压力（重新校验/切任务时复位）
+      if (sessionMaxPressure.value === null || rawPressure > sessionMaxPressure.value) {
+        sessionMaxPressure.value = rawPressure
+      }
+
       // 降压速率：相邻采样点压差/时间差，滑动平均平滑（密封模式展示）
       {
         const nowT = Date.now()
@@ -882,26 +941,37 @@ const connectWs = () => {
       }
 
       if (chartInstance) {
-        // Y 轴范围（三种情况都给定明确的 min/max，保证主刻度 6 个 + 主刻度间小刻度）：
-        // 1) 量程生效（手动档位或自动量程按压力级别选档）→ 0 ~ 量程值（如量程2 → 4 MPa）
-        // 2) 自动量程且压力一直在 0 左右（窗口内最大值 < 1 MPa）→ 固定 -0.2 ~ 1，曲线落在刚离开底轴的位置
-        // 3) 自动量程高压且无任务量程 → 0 ~ 窗口最大值×1.2（向上取一位小数）
-        const fixedMax = fixedRangeMax.value
-        let yAxisPair
-        if (fixedMax !== null) {
-          yAxisPair = buildYAxisPair(0, fixedMax)
-        } else {
-          const windowMax = Math.max(...chartBuffer)
-          if (windowMax < NEAR_ZERO_THRESHOLD) {
-            yAxisPair = buildYAxisPair(Y_MIN_NEGATIVE, NEAR_ZERO_AXIS_MAX)
-          } else {
-            const autoMax = Math.ceil(windowMax * 1.2 * 10) / 10
-            yAxisPair = buildYAxisPair(0, autoMax)
-          }
+        // ===== Y 轴：0 基线 + 峰值棘轮（与校验台软件一致）=====
+        // 下界固定 0（出现负漂移才跟随下移），上界 = 本次校验最高压力 × 1.05 取整到 0.1。
+        // 上界只升不降：压力回落后曲线落在下半区，压降深度一眼可见；
+        // 轴与刻度不会随每次采样上下平移，避免“Y 轴数据变化”造成曲线跳动、标签乱跳。
+        let bufMax = 0
+        let bufMin = 0
+        for (const v of chartBuffer) {
+          if (v === null || v === undefined) continue
+          if (v > bufMax) bufMax = v
+          if (v < bufMin) bufMin = v
         }
+        // 上界：新峰值 × 1.05 超过当前上界时才扩展（0.1 网格，天然防抖）
+        const targetMax = Math.max(bufMax * Y_HEADROOM, NEAR_ZERO_AXIS_MAX)
+        if (targetMax > yAxisMax) {
+          yAxisMax = Math.round(Math.ceil(targetMax * 10 - 1e-9)) / 10
+        }
+        // 下界：小幅负漂移（>-0.05）忽略不计；明显负压时按最低点留余量下移（同样只降不升）
+        if (bufMin < -0.05) {
+          const targetMin = Math.floor(bufMin * Y_HEADROOM * 10) / 10
+          if (targetMin < yAxisMin) yAxisMin = targetMin
+        }
+        // 轴范围变化时才重设 yAxis（曲线数据每帧都要刷）
+        const ySig = `${yAxisMin}|${yAxisMax}`
+        const span = yAxisMax - yAxisMin
+        // 5 等分（与校验台一致：上界、下界之间 5 个标注格，格内 5 个小刻度）
+        const labelStep = Math.round((span / 5) * 1000) / 1000
+        const yOption = ySig !== yAxisSig ? { yAxis: buildYAxisPair(yAxisMin, yAxisMax, labelStep) } : {}
+        if (ySig !== yAxisSig) yAxisSig = ySig
         chartInstance.setOption({
           xAxis: { data: Array.from({ length: BUFFER_LEN }, (_, i) => i) },
-          yAxis: yAxisPair,
+          ...yOption,
           series: [{
             name: '压力', type: 'line', smooth: true, symbol: 'none',
             lineStyle: { color: '#FF0000', width: 2 },
@@ -988,6 +1058,35 @@ h2 {color:#000}
 
 /* 图表容器：占满剩余高度，随窗口自适应 */
 /* ================= 降压密封模式 ================= */
+/* 顶部操作条（整定压力模式）：橙色实时压力块 + 速率 + 抓取进度 */
+.live-top {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 2px 8px;
+}
+
+.live-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f5962a;
+  color: #fff;
+  border-radius: 6px;
+  padding: 5px 16px;
+  min-width: 240px;
+
+  .live-label { font-size: 17px; font-weight: 600; }
+  .live-val { font-size: 24px; font-weight: 700; letter-spacing: 1px; }
+}
+
+.live-paused {
+  color: #f5222d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 /* 顶部操作条 */
 .seal-top {
   flex-shrink: 0;

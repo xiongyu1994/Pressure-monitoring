@@ -62,10 +62,18 @@
         <div v-if="displayCurves.length" class="charts-grid">
           <div v-for="(c, i) in displayCurves" :key="i" class="chart-card">
             <div class="chart-header">
-              <span>{{ REC_LABELS[i] }}</span>
+              <span class="ch-no">{{ REC_LABELS[i] }}</span>
+              <span class="ch-sub">实测开启压力</span>
               <span class="chart-val">{{ fmtPeak(c.peak) }} <small>MPa</small></span>
             </div>
             <div :ref="(el) => setChartRef(el, i)" class="chart-box"></div>
+            <!-- 与校验台「记录浏览」一致：曲线下方标注定试验压力与校验结论 -->
+            <div class="chart-foot">
+              <span class="cf-item">定试验压力 <b>{{ fmtPeak(task?.tightnessPress) }}</b> MPa</span>
+              <span class="cf-item" :class="verdictOf(c) === '合格' ? 'cf-pass' : 'cf-fail'">
+                校验结论 <b>{{ verdictOf(c) }}</b>
+              </span>
+            </div>
           </div>
         </div>
         <div v-else class="charts-empty">暂无定压记录曲线，请先在整定压力模式下抓取曲线记录</div>
@@ -95,6 +103,16 @@ const dateRange = ref(null)
 // 空值显示 --
 const fmtV = (val) => (val === null || val === undefined || val === '' ? '--' : val)
 const fmtPeak = (p) => (p === null || p === undefined || !Number.isFinite(Number(p)) ? '--' : Number(p).toFixed(2))
+
+// 单条记录的单次校验结论：峰值落在要求整定压力 ±3% 内 → 合格，否则不合格（与整定压力判定同一规则）
+const verdictOf = (curve) => {
+  const setP = Number(props.task?.setPress)
+  const peak = Number(curve?.peak)
+  if (!Number.isFinite(setP) || setP <= 0 || !Number.isFinite(peak)) return '待判定'
+  if (peak > setP * 1.03) return '不合格'
+  if (peak >= setP * 0.97) return '合格'
+  return '不合格'
+}
 
 // 压力级别范围：压力级别下限 ~ 上限
 const pressClassRange = computed(() => {
@@ -295,8 +313,8 @@ $border-color: #e8e8e8;
 
         .chart-header {
           display: flex;
-          justify-content: space-between;
-          align-items: center;
+          align-items: baseline;
+          gap: 6px;
           font-size: 14px;
           font-weight: bold;
           color: $text-main;
@@ -304,7 +322,18 @@ $border-color: #e8e8e8;
           padding-bottom: 8px;
           border-bottom: 1px dashed $border-color;
 
+          .ch-no { flex-shrink: 0; }
+          .ch-sub {
+            flex: 1;
+            min-width: 0;
+            font-size: 12px;
+            font-weight: normal;
+            color: $text-label;
+            white-space: nowrap;
+          }
+
           .chart-val {
+            flex-shrink: 0;
             color: $primary-color;
             font-size: 18px;
             font-family: Consolas, Monaco, monospace;
@@ -319,6 +348,26 @@ $border-color: #e8e8e8;
         .chart-box {
           width: 100%;
           height: 200px;
+        }
+
+        /* 曲线下方：定试验压力 + 校验结论（与校验台记录浏览一致） */
+        .chart-foot {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-top: 8px;
+          padding-top: 8px;
+          border-top: 1px dashed $border-color;
+          font-size: 13px;
+          color: $text-label;
+
+          .cf-item b {
+            color: $text-main;
+            font-family: Consolas, Monaco, monospace;
+            font-size: 15px;
+          }
+          .cf-pass b { color: #52c41a; }
+          .cf-fail b { color: #f5222d; }
         }
       }
     }

@@ -28,8 +28,10 @@ export async function fetchTaskList({
   if (!isRemoteAuth) {
     const match = (value, keyword) =>
       !keyword || String(value || '').toLowerCase().includes(keyword.toLowerCase())
+    // 与远程列表一致：只展示待检验/检验中（audit 等后续状态已离开 C 端流程）
     const filtered = MOCK_TASKS.filter(
       (t) =>
+        (t.status === 'wait' || t.status === 'inspection') &&
         match(t.custName, custName) &&
         match(t.idNo, idNo) &&
         match(t.orderCode, orderCode)
@@ -65,4 +67,27 @@ export async function claimTask(id) {
   }
   const auth = useAuthStore()
   return apiPost('/c/task/claim', { id }, auth.token)
+}
+
+// 存盘：上传校验结果，工单进入后台待审核（audit），后端落 workorder_result 表并更新工单状态
+// payload 字段见 capi.php api_c_task_result 的 resultFields 白名单（camel / snake 均可）
+export async function submitTaskResult(id, payload) {
+  if (!isRemoteAuth) {
+    // 本地演示模式：直接把对应假数据标记为待审核（C 端任务列表只展示 wait/inspection，等效"已提交"）
+    const t = MOCK_TASKS.find((item) => item.id === id)
+    if (t) t.status = 'audit'
+    return { orderCode: t?.orderCode || '', status: 'audit' }
+  }
+  const auth = useAuthStore()
+  return apiPost('/c/task/result', { id, ...payload }, auth.token)
+}
+
+// 完成数量：当前操作员已完成（结果已提交）的工单数，后端实时统计（GET /c/task/done）
+export async function fetchDoneCount() {
+  if (!isRemoteAuth) {
+    // 本地演示模式：统计 MOCK 里已离开流程的任务数
+    return { doneCount: MOCK_TASKS.filter((t) => t.status !== 'wait' && t.status !== 'inspection').length }
+  }
+  const auth = useAuthStore()
+  return apiGet('/c/task/done', {}, auth.token)
 }

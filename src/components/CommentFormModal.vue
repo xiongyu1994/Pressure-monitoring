@@ -197,6 +197,9 @@ const props = defineProps({
 const showModal = ref(false)
 const formRef = ref(null)
 
+// 校验信息提交成功后上报（主页面据此解锁「存盘」按钮）
+const emit = defineEmits(['confirmed'])
+
 const settingsStore = useSettingsStore()
 // 当前生效量程（MPa）：与图表 Y 轴 / 操作设置弹窗同一条选档规则
 const effectiveRange = computed(() => {
@@ -316,6 +319,7 @@ const handleSubmit = () => {
       console.log('提交的数据：', formData)
       // 这里可以触发 axios 请求，或者提交给后端
       window.$message?.success('校验信息已保存！')
+      emit('confirmed') // 上报「评论已填写」，主页面解锁「存盘」
       showModal.value = false
     } else {
       window.$message?.error('请检查必填项')
@@ -323,11 +327,31 @@ const handleSubmit = () => {
   })
 }
 
+// 维护检修多选值 → 中文文本（与 B 端「维护检修情况」多选项文案一致，以「；」连接）
+const MAINTENANCE_LABELS = {
+  clean: '解体、清洗、除锈',
+  degrease: '请在投入运行时先脱脂',
+  check: '经解体、清洗、检查合格',
+  other: '其他'
+}
+
 // 暴露给父组件调用
 const open = () => {
   showModal.value = true
 }
-defineExpose({ open })
+// 存盘时取填写的数据（Home.vue 提交 /c/task/result 用）
+const getData = () => {
+  const maintenanceText = formData.maintenance
+    .map((v) => MAINTENANCE_LABELS[v] || v)
+    .concat(formData.maintenanceRemark.trim() ? [formData.maintenanceRemark.trim()] : [])
+    .join('；')
+  return {
+    ...formData,
+    standard: standardText.value, // 执行标准（多选确认后的拼接文本）
+    maintenanceInfo: maintenanceText
+  }
+}
+defineExpose({ open, getData })
 </script>
 
 <style scoped lang="scss">

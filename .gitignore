@@ -2,3 +2,5 @@ node_modules/
 release/
 dist/
 .env.local
+.tmp-video
+.tmp-tpl
