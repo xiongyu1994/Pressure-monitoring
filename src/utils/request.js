@@ -86,9 +86,11 @@ service.interceptors.response.use(
 )
 
 // ================= 4. 全局挂载（可选） =================
-// 如果不用 Naive UI，可以用原生 alert，或者你自己封装的组件
+// 全局 message（消息提醒）+ dialog（确认对话框），任意组件通过 window.$message / window.$dialog 使用
 if (typeof window !== 'undefined') {
-  window.$message = createDiscreteApi(['message']).message
+  const { message, dialog } = createDiscreteApi(['message', 'dialog'])
+  window.$message = message
+  window.$dialog = dialog
 }
 
 export default service

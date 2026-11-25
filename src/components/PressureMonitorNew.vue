@@ -174,7 +174,7 @@ import QRCode from 'qrcode'
 
 
 
-// 当前选中的传感器地址，默认 2
+// 当前选中的传感器地址（Modbus 从机 ID），随生效量程档位联动：量程 1~5 → 地址 1~5
 const currentAddress = ref(2)
 
 // ================= 状态定义 =================
@@ -247,35 +247,39 @@ watchEffect(() => {
 })
 
 // ================= 曲线记录抓取 =================
-// 抓取逻辑：压力升到峰值并明确回落 → 判定为一次峰值，达到峰值抓取一次，每个校验单号总共抓取 3 次。
-// 曲线窗口（按操作设置弹窗的「记录」区间）：
-//   峰值前：从「开始」阈值（% 按本次实测峰值折算，MPa 为直接值）上穿到峰值
-//   峰值后：再记录「结束」设定时长（% → 起录→峰值时间 × value%；MPa → 压力回落到该值即止）
-//   生成曲线数据时拉伸重采样铺满 0~100，峰值居中，全程无断点
+// 抓取规则（操作设置「记录」双阈值，阈值基准 = 当前校验编号的整定压力 task.setPress）：
+//   实时压力升过「开始」阈值（如 70% → 0.7MPa）→ 起录并跟踪峰值（峰值自然达到整定压力附近）
+//   → 压力回落跌破「结束」阈值（如 50% → 0.5MPa）→ 完成一次抓取（峰值居中、铺满 0~100）
+//   每个校验单号总共抓取 3 次；抓取纯后台进行，不打断实时曲线。
+// 「开始/结束」均支持 %（按整定压力折算）或 MPa（直接值）；结束阈值应低于开始阈值。
 import { useSettingsStore, RANGE_CHANNELS, resolveEffectiveChannel } from '@/store/useSettingsStore'
 const settingsStore = useSettingsStore()
 
 const CURVE_COUNT = 3   // 每个校验单号总共抓取 3 次曲线记录
 const REC_CENTER = 50   // 峰值在 0~100 显示缓冲区中的居中位置
-const PEAK_EPS = 0.01   // 判定“明确回落”的最小压差，过滤峰值平台期的抖动
 
-const capturePhase = ref('idle') // idle 等待峰值 | capturing 峰值后记录中 | done 已抓满
+const capturePhase = ref('idle') // idle 等待升压过「开始」阈值 | capturing 已起录等回落到「结束」阈值 | done 已抓满
 const curves = ref([])           // 当前校验单号已抓取的曲线记录（1~3 条）
 // 注意：抓取完全在后台进行，图表始终显示实时扫描曲线，不做任何切换/清屏，
 // 抓到的记录只存入 curves 供「预览」弹窗展示，实时曲线走势不受抓取影响。
 
-let sampleLog = []          // 采样日志 {t, p}：滚动保留，峰值触发后回溯抓取窗口
-let waveMax = -Infinity     // 当前上升段的峰值
-let waveMaxTime = 0         // 峰值出现时刻
-let lastPeakValue = null    // 上一次已抓取的峰值（重新武装：需先回落到其开始阈值以下）
-let needRearm = false       // 抓取完成后等待压力回落再武装下一次峰值检测
-let awaitRise = true        // 等待压力上升：避免把回落段误判为峰值
-let prevSampleP = null      // 上一采样值（判断升降）
-let pendingStartTime = 0    // 本次窗口起点（上穿开始阈值的时刻）
-let pendingRiseSec = 0      // 起录→峰值时长（秒），用于计算峰值后记录时长
+let sampleLog = []          // 采样日志 {t, p}：滚动保留，起录时回溯窗口起点
+let pendingStartTime = 0    // 本次窗口起点（上穿「开始」阈值的时刻）
 let recSamples = []         // 本次记录的窗口采样
-let recPeak = -Infinity
 let recPeakIdx = -1         // 峰值在窗口采样中的序号（用于居中）
+
+// 抓取阈值：「%」按当前校验编号的整定压力（任务设定值）折算；「MPa」为直接值。
+// 返回 null 表示阈值无效（值非法或整定压力缺失），此时不抓取。
+const captureThreshold = (kind) => {
+  const r = settingsStore.record
+  const v = Number(kind === 'start' ? r.startValue : r.endValue)
+  const unit = kind === 'start' ? r.startUnit : r.endUnit
+  if (!Number.isFinite(v) || v <= 0) return null
+  if (unit === 'MPa') return v
+  const sp = Number(props.task?.setPress)
+  if (!Number.isFinite(sp) || sp <= 0) return null
+  return sp * v / 100
+}
 
 // 把本次记录的采样拉伸重采样进 0~100 显示缓冲区：曲线铺满整个横轴不断开，峰值对齐中央位置。
 // 左段（起录→峰值）映射到 0~50，右段（峰值→结束）映射到 50~100，段内按比例线性插值。
@@ -307,27 +311,25 @@ const finishRecord = () => {
   recSamples = sampleLog.filter((s) => s.t >= pendingStartTime).map((s) => s.p)
   if (!recSamples.length) return
   recPeakIdx = recSamples.reduce((mi, p, i) => (p > recSamples[mi] ? i : mi), 0)
-  recPeak = recSamples[recPeakIdx]
+  const recPeak = recSamples[recPeakIdx]
   const points = buildCenteredCurve()
+  const endTime = Date.now()
+  const dur = Math.max((endTime - pendingStartTime) / 1000, 0)
   curves.value = [...curves.value, {
     no: curves.value.length + 1,              // 第几次曲线记录（1~3）
     orderCode: props.task?.orderCode || '',   // 校验编号
     peak: recPeak,                            // 本次峰值
     points,                                   // 峰值居中、铺满全宽的曲线数据（0~100）
     startTime: pendingStartTime,
-    endTime: Date.now()
+    endTime,
+    dur: Math.round(dur * 10) / 10            // 记录时长（秒），预览/存盘 X 轴用
   }]
   emit('curves-change', { orderCode: props.task?.orderCode, curves: curves.value })
   capturePhase.value = curves.value.length >= CURVE_COUNT ? 'done' : 'idle'
-  // 重新武装：记录本次峰值，等压力回落到其「开始」阈值以下后再检测下一次峰值
-  lastPeakValue = recPeak
-  needRearm = true
-  waveMax = -Infinity
-  awaitRise = true
-  prevSampleP = null
+  // 结束阈值低于开始阈值：完成时压力已低于开始阈值，下一次升压穿过开始阈值才会再抓
 }
 
-// 每个压力采样驱动抓取状态机：达到峰值抓取一次
+// 每个压力采样驱动抓取状态机：升过「开始」阈值起录，跌破「结束」阈值完成一次抓取
 const processCapture = (rawPressure) => {
   if (!props.task || props.mode !== 'setPressure') return
   if (capturePhase.value === 'done') return
@@ -335,78 +337,27 @@ const processCapture = (rawPressure) => {
   sampleLog.push({ t: now, p: rawPressure })
   if (sampleLog.length > 1200) sampleLog.splice(0, sampleLog.length - 1200)
 
-  // 峰值后窗口：按「结束」设定继续记录，到时生成曲线数据
+  // 已起录：等待压力回落到「结束」阈值 → 完成一次抓取
   if (capturePhase.value === 'capturing') {
-    const r = settingsStore.record
-    let finished = false
-    if (r.endUnit === '%') {
-      const postSec = (now - waveMaxTime) / 1000
-      finished = pendingRiseSec > 0 && postSec >= pendingRiseSec * Number(r.endValue) / 100
-    } else {
-      // MPa 模式：压力回落到该值即结束
-      finished = rawPressure <= Number(r.endValue)
-    }
-    if (finished) finishRecord()
-    prevSampleP = rawPressure
+    const endTh = captureThreshold('end')
+    if (endTh !== null && rawPressure <= endTh) finishRecord()
     return
   }
 
-  // 重新武装：上次抓取后，压力需先回落到其「开始」阈值以下，才检测下一次峰值
-  if (needRearm) {
-    const r = settingsStore.record
-    const v = Number(r.startValue)
-    const thr = r.startUnit === '%' ? (lastPeakValue ?? 0) * v / 100 : v
-    if (Number.isFinite(v) && rawPressure < thr) {
-      needRearm = false
-      prevSampleP = rawPressure
+  // 等待抓取：实时压力上穿「开始」阈值 → 起录（窗口起点回溯到日志中最后一个低于阈值的采样之后）
+  const startTh = captureThreshold('start')
+  if (startTh !== null && rawPressure >= startTh) {
+    let startTime = now
+    for (let i = sampleLog.length - 1; i >= 0; i--) {
+      if (sampleLog[i].p < startTh) {
+        startTime = sampleLog[Math.min(i + 1, sampleLog.length - 1)].t
+        break
+      }
+      if (i === 0) startTime = sampleLog[0].t // 缓冲区内一直高于阈值，取最早一条
     }
-    return
+    pendingStartTime = startTime
+    capturePhase.value = 'capturing'
   }
-
-  // 等待压力上升：从回落段底部重新出现升势后，才开始峰值跟踪（避免把回落段误判为峰值）
-  if (awaitRise) {
-    if (prevSampleP !== null && rawPressure > prevSampleP) {
-      awaitRise = false
-      waveMax = rawPressure
-      waveMaxTime = now
-    }
-    prevSampleP = rawPressure
-    return
-  }
-
-  // 峰值跟踪：上升/持平刷新最大值；明确回落 → 峰值确认，触发一次抓取
-  if (rawPressure >= waveMax) {
-    waveMax = rawPressure
-    waveMaxTime = now
-  } else if (rawPressure < waveMax - PEAK_EPS) {
-    triggerCapture()
-  }
-  prevSampleP = rawPressure
-}
-
-// 峰值确认 → 开始一次抓取：回溯「开始」阈值上穿时刻作为窗口起点。
-// 纯后台记录：不触碰图表缓冲区，实时扫描曲线照常绘制，走势不会被打断。
-const triggerCapture = () => {
-  const r = settingsStore.record
-  const v = Number(r.startValue)
-  if (!Number.isFinite(v) || v <= 0) return
-  const thr = r.startUnit === '%' ? waveMax * v / 100 : v
-  // 从峰值时刻往回找最后一个低于阈值的采样 → 其后即上穿时刻
-  let startTime = null
-  for (let i = sampleLog.length - 1; i >= 0; i--) {
-    const s = sampleLog[i]
-    if (s.t > waveMaxTime) continue
-    if (s.p < thr) {
-      startTime = sampleLog[Math.min(i + 1, sampleLog.length - 1)].t
-      break
-    }
-    if (i === 0) startTime = s.t // 缓冲区内一直高于阈值，取最早一条
-  }
-  if (startTime === null) return
-
-  pendingStartTime = startTime
-  pendingRiseSec = Math.max((waveMaxTime - startTime) / 1000, 0.5)
-  capturePhase.value = 'capturing'
 }
 
 // 「重新校验」勾选删除后调用：删掉指定次数的曲线记录，剩余记录重新编号，
@@ -418,12 +369,8 @@ const deleteCurves = (nos) => {
     .filter((c) => !del.has(c.no))
     .map((c, i) => ({ ...c, no: i + 1 })) // 重新编号：删除第一次后，原第二/三次变为第一/二次
   emit('curves-change', { orderCode: props.task?.orderCode, curves: curves.value })
-  // 恢复抓取：回到等待峰值状态，压力重新出现升势并达到峰值后即补抓下一条
+  // 恢复抓取：回到等待升压状态，压力重新升过「开始」阈值并回落到「结束」阈值后补抓下一条
   capturePhase.value = 'idle'
-  needRearm = false
-  awaitRise = true
-  prevSampleP = null
-  waveMax = -Infinity
 }
 
 // 进度提示文案
@@ -431,9 +378,12 @@ const curveProgressText = computed(() => {
   if (!props.task || props.mode !== 'setPressure') return ''
   if (curves.value.length >= CURVE_COUNT) return `曲线记录已完成 ${CURVE_COUNT} 次`
   const next = curves.value.length + 1
-  return capturePhase.value === 'capturing'
-    ? `曲线记录：第 ${next} 次记录中`
-    : `曲线记录：等待第 ${next} 次抓取`
+  if (capturePhase.value === 'capturing') {
+    const endTh = captureThreshold('end')
+    return `曲线记录：第 ${next} 次记录中（等待降压到 ${endTh !== null ? endTh.toFixed(2) + ' MPa' : '结束阈值'}）`
+  }
+  const startTh = captureThreshold('start')
+  return `曲线记录：等待第 ${next} 次抓取（升压到 ${startTh !== null ? startTh.toFixed(2) + ' MPa' : '开始阈值'}起录）`
 })
 
 // 切换任务：该单号的曲线记录清零重新抓取
@@ -441,30 +391,23 @@ watch(() => props.task, () => {
   curves.value = []
   capturePhase.value = 'idle'
   sampleLog = []
-  waveMax = -Infinity
-  lastPeakValue = null
-  needRearm = false
-  awaitRise = true
-  prevSampleP = null
 })
 // 切走整定模式：取消进行中的抓取（已抓取完成的曲线保留）
 watch(() => props.mode, (m) => {
   if (m !== 'setPressure' && capturePhase.value === 'capturing') {
     capturePhase.value = 'idle'
-    waveMax = -Infinity
-    if (lastPeakValue !== null) needRearm = true
-    awaitRise = true
-    prevSampleP = null
   }
 })
 
 // 任务切换时清零峰值，重新判定（同时清空扫描缓冲区，Y 轴棘轮与新任务数据一起重新起步）
-watch(() => props.task, () => {
+watch(() => props.task, (t) => {
   peakPressure.value = null
   sessionMaxPressure.value = null
   chartBuffer.fill(null)
   samplePos = 0
   resetYAxis()
+  // 选中校验单 → 按该单生效量程档位切换传感器地址（默认地址 2，无单不切）
+  if (t) syncSensorAddress(effectiveChannelNo.value)
 })
 
 // 供「重新校验」调用：清零峰值重新记录（同时清空扫描缓冲区，Y 轴棘轮重新起步）
@@ -557,6 +500,33 @@ const effectiveChannelNo = computed(() =>
 const fixedRangeMax = computed(() => {
   const ch = RANGE_CHANNELS.find((c) => c.no === effectiveChannelNo.value)
   return ch ? ch.value : null
+})
+
+// ================= 传感器地址联动（量程档位 → Modbus 从机 ID）=================
+// 量程 1(1.6MPa)/2(4MPa)/3(10MPa)/4(16MPa)/5(60MPa) 各接一只传感器，从机地址 = 量程档位号。
+// 生效档位变化（任务切换自动选档 / 操作设置手动换档）时自动切换地址并清空曲线缓冲。
+const syncSensorAddress = (addr) => {
+  const no = Number(addr)
+  if (!Number.isFinite(no) || no < 1 || no > 5 || no === currentAddress.value) return
+  currentAddress.value = no
+  if (wsInstance && wsInstance.readyState === WebSocket.OPEN) {
+    // 后端 client.setID(newAddr)：切换 Modbus 轮询从机到对应量程的传感器
+    wsInstance.send(JSON.stringify({ action: 'switchAddress', address: no }))
+  }
+  // 换传感器后旧数据与新量程不符，清空扫描缓冲区从零开始
+  chartBuffer.fill(null)
+  samplePos = 0
+  if (chartInstance) {
+    chartInstance.setOption({
+      xAxis: { data: Array.from({ length: BUFFER_LEN }, (_, i) => i) },
+      series: [{ data: chartBuffer }]
+    })
+  }
+}
+// 默认传感器地址保持 2；仅在有整定校验单（任务选中）时按生效量程档位切换地址
+watch(effectiveChannelNo, (no) => {
+  if (!props.task) return // 无校验单不切换，保持默认地址
+  syncSensorAddress(no)
 })
 
 // 本次校验以来的压力最大值（只升不降的棘轮值）：整定压力参考用。
@@ -658,7 +628,7 @@ const chartBuffer = new Array(BUFFER_LEN).fill(null)
 let samplePos = 0                        // 下一个写入位置（= 当前横坐标）
 
 // ================= Y 轴（0 基线 + 峰值棘轮）=================
-// 与校验台软件一致：下界 0，上界 = 本次校验最高压力 × 1.05（0.1 网格），只升不降。
+// 与校验台软件一致：下界 0，上界 = 本次校验最高压力 × 1.05（0.01 网格平滑跟随），只升不降。
 // 任务切换 / 重新校验时复位，避免上一单的大压力撑住本单 Y 轴。
 const Y_HEADROOM = 1.05   // 峰值上方留白 5%
 let yAxisMax = NEAR_ZERO_AXIS_MAX   // 当前上界（棘轮值）
@@ -771,15 +741,15 @@ const initChart = () => {
       data: Array.from({ length: MAX_POINTS + 1  }, (_, i) => i),
       boundaryGap: false,
       axisLine: { onZero: false, lineStyle: { color: '#00FF00', width: 1 } },
-      axisTick: { 
+      axisTick: {
        show: true,         // 确保显示刻度线
         inside: true,       // 刻度朝内
         alignWithLabel: true, // 让刻度线对准数字
-        interval: 0,        // 👈 核心：0 代表强制显示所有（0~100）的刻度线
-        lineStyle: { 
+        interval: 1,        // 👈 ECharts 语义：隔 1 个显示一个 → 落在 0,2,4,6,8,10…（间隔 2 采样点），0~10 之间 5 个小刻度，一小格 = 2s
+        lineStyle: {
           color: '#00FF00',
           //length: 5 // 如果你觉得密集，可以改短一点，默认是 5
-        } 
+        }
 
       },
       axisLabel: { 
@@ -787,7 +757,12 @@ const initChart = () => {
         fontSize: 12,
         interval: 9, // 每隔一个显示（0, 2, 4... 18）
       },
-      splitLine: { show: false },
+      splitLine: {
+        show: true,          // 竖向网格线：与标签（interval 9，显示 0/10/20…）对齐形成网格
+        interval: 9,         // 实测对齐：每 9 个采样点一条，正对 0/10/20/…/100 标签
+        onGap: false,        // 竖线对准类目点（数字所在位置），不偏移到类目间隙
+        lineStyle: { color: '#00FF00', opacity: 0.3 }
+      },
       // 👇 关键：强制锁定显示范围，不管有没有数据，刻度都在
       min: 0,
       max: MAX_POINTS 
@@ -869,7 +844,14 @@ const playBeep = () => {
 // ================= WebSocket 逻辑 =================
 const connectWs = () => {
   wsInstance = new WebSocket(wsUrl)
-  
+
+  // 连接建立后同步一次传感器地址（server 初始从机 ID 固定为 2，地址 ≠2 时需要补发切换）
+  wsInstance.onopen = () => {
+    if (wsInstance && wsInstance.readyState === WebSocket.OPEN) {
+      wsInstance.send(JSON.stringify({ action: 'switchAddress', address: currentAddress.value }))
+    }
+  }
+
   wsInstance.onmessage = (ev) => {
     try {
       if (isPaused.value) return; 
@@ -941,10 +923,11 @@ const connectWs = () => {
       }
 
       if (chartInstance) {
-        // ===== Y 轴：0 基线 + 峰值棘轮（与校验台软件一致）=====
-        // 下界固定 0（出现负漂移才跟随下移），上界 = 本次校验最高压力 × 1.05 取整到 0.1。
-        // 上界只升不降：压力回落后曲线落在下半区，压降深度一眼可见；
-        // 轴与刻度不会随每次采样上下平移，避免“Y 轴数据变化”造成曲线跳动、标签乱跳。
+        // ===== Y 轴：0 基线 + 峰值棘轮 =====
+        // 下界固定 0（出现负漂移才跟随下移），上界 = 本次校验最高压力 × 1.05 取整到 0.01。
+        // 上界只升不降：压力回落后曲线落在下半区，压降深度一眼可见。
+        // 0.01 网格：升压过程中上界随实时压力平滑抬升（压力每 +0.01 上界跟着 +0.01 级别），
+        // 第一条主刻度（跨度/5）如 0.65 → 0.66 → 0.67 连续变化，不再 0.1 跳档。
         let bufMax = 0
         let bufMin = 0
         for (const v of chartBuffer) {
@@ -952,10 +935,10 @@ const connectWs = () => {
           if (v > bufMax) bufMax = v
           if (v < bufMin) bufMin = v
         }
-        // 上界：新峰值 × 1.05 超过当前上界时才扩展（0.1 网格，天然防抖）
+        // 上界：新峰值 × 1.05 超过当前上界时才扩展（0.01 网格，平滑跟随且天然防抖）
         const targetMax = Math.max(bufMax * Y_HEADROOM, NEAR_ZERO_AXIS_MAX)
         if (targetMax > yAxisMax) {
-          yAxisMax = Math.round(Math.ceil(targetMax * 10 - 1e-9)) / 10
+          yAxisMax = Math.round(Math.ceil(targetMax * 100 - 1e-9)) / 100
         }
         // 下界：小幅负漂移（>-0.05）忽略不计；明显负压时按最低点留余量下移（同样只降不升）
         if (bufMin < -0.05) {
@@ -993,6 +976,7 @@ const connectWs = () => {
 onMounted(() => {
   initChart()
   connectWs()
+  // 传感器地址默认保持 2；选中整定校验单后由 watch(effectiveChannelNo) 按档位切换
   generateQRCode()
   // 图表高度改为 flex 自适应后，监听容器尺寸变化自动重绘
   if (typeof ResizeObserver !== 'undefined' && chartRef.value) {
@@ -1018,7 +1002,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   font-family: system-ui;
-  background: #f5f5f5;
+  background: #eee;
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -1044,7 +1028,7 @@ h2 {color:#000}
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #f5f5f5;
+  background: #eee;
   padding: 10px;
   box-sizing: border-box;
 }

@@ -91,6 +91,7 @@ import {
 } from '@vicons/ionicons5'
 import { useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
+import { dialog } from '@/utils/feedback'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useSettingsStore, resolveEffectiveChannel } from '@/store/useSettingsStore'
 import { submitTaskResult, fetchDoneCount } from '@/api/task'
@@ -244,6 +245,12 @@ const handleSave = async () => {
   })
   // 压力表信息（操作设置→压力表设定弹窗维护的第一行）
   const g = settingsStore.gauges[0] || {}
+  // 曲线记录时长（秒）：抓取窗口 起点→结束，X 轴按「时间(s)」展示
+  const curveDur = (c) => {
+    if (!c?.startTime || !c?.endTime) return null
+    const d = (Number(c.endTime) - Number(c.startTime)) / 1000
+    return Number.isFinite(d) && d > 0 ? Math.round(d * 10) / 10 : null
+  }
   const payload = {
     // 校验结果：合格/不合格（评论表单的结论）
     testStatus: c.isPass === 'fail' ? '不合格' : '合格',
@@ -256,6 +263,10 @@ const handleSave = async () => {
     disassemblyInspection: c.disassembly || '',
     testMedia: c.medium || '',
     testTemprature: c.temp || '',
+    // 泄漏量（气泡/min，评论表单「泄漏量」输入框；未填传空，记录报告按「■ 0 泡/min」默认样式展示）
+    leakRate: (c.leakage ?? '').trim(),
+    // 执行标准（评论表单多选确认后的拼接文本，落库供预览/记录报告展示）
+    execStandard: c.standard || '',
     // 备注：只存备注原文（执行标准由 B 端固定展示，不再混进备注字段）
     note: c.remark || '',
     // 维护检修情况（多选项 + 详细说明，B 端详情按「；」拆分展示）
@@ -272,13 +283,30 @@ const handleSave = async () => {
     pressureGaugeRange: g.range || '',
     // 校验设备信息
     deviceSn: auth.deviceSn || '',
-    // 三次抓取的曲线数据（数值数组，B 端详情曲线图直接解析渲染）
-    ...(taskCurves.value[0]?.points ? { curveData1: JSON.stringify(taskCurves.value[0].points) } : {}),
-    ...(taskCurves.value[1]?.points ? { curveData2: JSON.stringify(taskCurves.value[1].points) } : {}),
-    ...(taskCurves.value[2]?.points ? { curveData3: JSON.stringify(taskCurves.value[2].points) } : {})
+    // 三次抓取的曲线数据（数值数组，B 端详情曲线图直接解析渲染）+ 各条记录时长（秒）
+    ...(taskCurves.value[0]?.points
+      ? { curveData1: JSON.stringify(taskCurves.value[0].points), curveDuration1: curveDur(taskCurves.value[0]) }
+      : {}),
+    ...(taskCurves.value[1]?.points
+      ? { curveData2: JSON.stringify(taskCurves.value[1].points), curveDuration2: curveDur(taskCurves.value[1]) }
+      : {}),
+    ...(taskCurves.value[2]?.points
+      ? { curveData3: JSON.stringify(taskCurves.value[2].points), curveDuration3: curveDur(taskCurves.value[2]) }
+      : {})
   }
 
-  if (!window.confirm(`确认存盘提交校验结果吗？提交后工单将进入后台待审核。`)) return
+  // 存盘确认：Naive UI 对话框（替代原生 confirm），确认后提交
+  dialog.warning({
+    title: '存盘确认',
+    content: '确认存盘提交校验结果吗？提交后工单将进入后台待审核。',
+    positiveText: '确认提交',
+    negativeText: '取消',
+    onPositiveClick: () => submitSave(payload)
+  })
+}
+
+// 提交存盘（对话框确认后调用）
+const submitSave = async (payload) => {
   saving.value = true
   try {
     const res = await submitTaskResult(taskId.value, payload)
@@ -335,9 +363,16 @@ const handleOpenTaskModal = (item) => {
 
 // 退出登录：清除会话并回到登录页
 const handleLogout = () => {
-  if (!window.confirm('确认退出登录吗？')) return
-  auth.logout()
-  router.replace('/login')
+  dialog.warning({
+    title: '退出登录',
+    content: '确认退出登录吗？',
+    positiveText: '退出',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      auth.logout()
+      router.replace('/login')
+    }
+  })
 }
 </script>
 <style lang="scss" scoped>

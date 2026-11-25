@@ -15,7 +15,7 @@ const PRESSURE_MAX = 10.0;
 //   用于测试数据曲线展示。
 // 传感器接好、正式校验时，把 SIMULATE_PRESSURE 改为 false 即可恢复读取真实传感器数据。
 const SIMULATE_PRESSURE = true;              // true=使用模拟压力测试曲线；false=读取真实传感器（Modbus）
-const SIM_MAX = 16.8;                           // 模拟压力峰值 (MPa)
+const SIM_MAX = 4.5;                           // 模拟压力峰值 (MPa)
 const SIM_PERIOD = 30;                      // 一个完整周期（秒）：0 → 1 → 0
 const SIM_START = Date.now();                // 模拟起始时间，用于按时间计算正弦相位
 let simPressure = 0;                         // 当前模拟压力值（每轮轮询计算）

@@ -14,12 +14,40 @@
         <div class="section-title">查询历史记录</div>
         <n-form inline label-placement="left" :show-feedback="false" class="query-form">
           <n-form-item label="校验编码：">
-            <n-input placeholder="请输入校验编码" style="width: 200px;" clearable />
+            <n-input
+              v-model:value="queryCode"
+              placeholder="请输入校验编码"
+              style="width: 200px;"
+              clearable
+              @keyup.enter="doQuery"
+            />
           </n-form-item>
           <n-form-item label="校验日期：" style="margin-left: 40px;">
-            <n-date-picker type="daterange" v-model:value="dateRange"  clearable style="width: 320px;" />
+            <n-date-picker
+              v-model:value="dateRange"
+              type="daterange"
+              placeholder="开始日期 → 结束日期"
+              clearable
+              style="width: 320px;"
+            />
+          </n-form-item>
+          <n-form-item style="margin-left: 16px;">
+            <n-button type="primary" size="small" :loading="loading" @click="doQuery">查询</n-button>
           </n-form-item>
         </n-form>
+
+        <!-- 查询结果：选中哪条，下方设备信息与定压记录就显示哪条 -->
+        <div class="record-row">
+          <span class="record-label">历史记录：</span>
+          <n-select
+            v-model:value="selectedId"
+            class="record-select"
+            :options="recordOptions"
+            :placeholder="loading ? '查询中…' : '暂无匹配的校验记录'"
+            :disabled="!recordOptions.length"
+          />
+          <span class="record-tip">{{ recordTip }}</span>
+        </div>
       </div>
 
       <n-divider style="margin: 16px 0;" />
@@ -35,78 +63,254 @@
             size="small"
             class="custom-descriptions"
           >
-            <n-descriptions-item label="使用单位">{{ fmtV(task?.custName) }}</n-descriptions-item>
-            <n-descriptions-item label="设备类型">{{ fmtV(task?.equipType) }}</n-descriptions-item>
-            <n-descriptions-item label="安全阀类型">{{ fmtV(task?.vavleType) }}</n-descriptions-item>
+            <n-descriptions-item label="使用单位">{{ fmtV(info.custName) }}</n-descriptions-item>
+            <n-descriptions-item label="制造单位">{{ fmtV(info.manufacturer) }}</n-descriptions-item>
+            <n-descriptions-item label="校验日期">{{ info.dateText }}</n-descriptions-item>
 
-            <n-descriptions-item label="工作压力">{{ fmtV(task?.workingPress) }}</n-descriptions-item>
-            <n-descriptions-item label="要求整定压力">{{ fmtV(task?.setPress) }}</n-descriptions-item>
-            <n-descriptions-item label="制造单位">{{ fmtV(task?.manufacturer) }}</n-descriptions-item>
+            <n-descriptions-item label="设备类型">{{ fmtV(info.equipType) }}</n-descriptions-item>
+            <n-descriptions-item label="安全阀型号">{{ fmtV(info.vavleModel) }}</n-descriptions-item>
+            <n-descriptions-item label="校验编号">{{ fmtV(info.orderCode) }}</n-descriptions-item>
 
-            <n-descriptions-item label="安全阀型号">{{ fmtV(task?.vavleModel) }}</n-descriptions-item>
-            <n-descriptions-item label="工作介质">{{ fmtV(task?.workingMedia) }}</n-descriptions-item>
-            <n-descriptions-item label="压力级别范围">{{ pressClassRange }}</n-descriptions-item>
-
-            <n-descriptions-item label="校验日期">{{ todayText }}</n-descriptions-item>
-            <n-descriptions-item label="校验编号">{{ fmtV(task?.orderCode) }}</n-descriptions-item>
+            <n-descriptions-item label="安全阀类型">{{ fmtV(info.vavleType) }}</n-descriptions-item>
+            <n-descriptions-item label="工作介质">{{ fmtV(info.workingMedia) }}</n-descriptions-item>
             <n-descriptions-item label="执行标准">{{ standardText }}</n-descriptions-item>
+
+            <n-descriptions-item label="工作压力">{{ fmtV(info.workingPress) }}</n-descriptions-item>
+            <n-descriptions-item label="压力级别范围">{{ pressClassRange }}</n-descriptions-item>
+            <n-descriptions-item label="校验介质">{{ fmtV(info.testMedia) }}</n-descriptions-item>
+
+            <n-descriptions-item label="要求整定压力">{{ fmtV(info.setPress) }}</n-descriptions-item>
           </n-descriptions>
         </div>
       </div>
 
       <n-divider style="margin: 16px 0;" />
 
-      <!-- 3. 压力曲线图区：当前校验编号抓取的 3 段定压记录曲线 -->
+      <!-- 3. 压力曲线图区：所选记录抓取的 3 段定压记录曲线 -->
       <div class="chart-section">
         <div class="section-title">定压记录</div>
         <div v-if="displayCurves.length" class="charts-grid">
           <div v-for="(c, i) in displayCurves" :key="i" class="chart-card">
             <div class="chart-header">
-              <span class="ch-no">{{ REC_LABELS[i] }}</span>
-              <span class="ch-sub">实测开启压力</span>
+              <div class="ch-line">
+                <span class="ch-no">{{ REC_LABELS[i] }}</span>
+                <span class="ch-sub">实测开启压力</span>
+              </div>
               <span class="chart-val">{{ fmtPeak(c.peak) }} <small>MPa</small></span>
             </div>
             <div :ref="(el) => setChartRef(el, i)" class="chart-box"></div>
-            <!-- 与校验台「记录浏览」一致：曲线下方标注定试验压力与校验结论 -->
-            <div class="chart-foot">
-              <span class="cf-item">定试验压力 <b>{{ fmtPeak(task?.tightnessPress) }}</b> MPa</span>
-              <span class="cf-item" :class="verdictOf(c) === '合格' ? 'cf-pass' : 'cf-fail'">
-                校验结论 <b>{{ verdictOf(c) }}</b>
-              </span>
-            </div>
           </div>
         </div>
-        <div v-else class="charts-empty">暂无定压记录曲线，请先在整定压力模式下抓取曲线记录</div>
+        <div v-else class="charts-empty">
+          {{ loading ? '正在加载校验记录…' : '暂无定压记录曲线，请先在整定压力模式下抓取曲线记录' }}
+        </div>
+
+        <!-- 曲线下方信息：密封试验压力 / 校验结论 / 维护检修说明（与校验台「记录浏览」一致） -->
+        <div v-if="displayCurves.length" class="curves-rows">
+          <div class="cr-row">
+            <span class="cr-label">密封试验压力</span>
+            <span v-for="(c, i) in displayCurves" :key="'p' + i" class="cr-cell">
+              {{ fmtPeak(info.tightnessPress) }} <small>MPa</small>
+            </span>
+          </div>
+          <div class="cr-row">
+            <span class="cr-label">校验结论</span>
+            <span
+              class="cr-cell cr-conclusion"
+              :class="overallConclusion === '不合格' ? 'cr-fail' : (overallConclusion === '合格' ? 'cr-pass' : '')"
+            >{{ overallConclusion }}</span>
+          </div>
+          <div class="cr-row cr-maintain">
+            <span class="cr-label">维护检修说明</span>
+            <n-checkbox-group :value="maintainPicked" class="cr-boxes" disabled>
+              <n-checkbox v-for="o in MAINTAIN_OPTIONS.slice(0, 3)" :key="o" :value="o" :label="o" />
+              <n-checkbox value="其他" :label="maintainOtherLabel" />
+            </n-checkbox-group>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. 底部操作条：连续导出 / 导出为txt / 一键打标 / 记录翻页 -->
+      <div class="action-bar" style="margin-top: 12px;">
+        <n-space align="center" justify="center">
+            <n-checkbox v-model:checked="continuousExport" class="ab-continuous">连续导出</n-checkbox>
+            <n-button size="small" @click="exportMarkTxt">导出为txt</n-button>
+            <n-button size="small" type="primary" @click="oneKeyMark">一键打标</n-button>
+            <n-space align="center">
+                <n-button size="small" :disabled="!canPrev" @click="gotoRecord(0)">第一条</n-button>
+                <n-button size="small" :disabled="!canPrev" @click="gotoRecord(navIndex - 1)">上一条</n-button>
+                <span class="ab-pos">{{ recordOptions.length ? `${navPos}/${recordOptions.length}` : '--' }}</span>
+                <n-button size="small" :disabled="!canNext" @click="gotoRecord(navIndex + 1)">下一条</n-button>
+                <n-button size="small" :disabled="!canNext" @click="gotoRecord(recordOptions.length - 1)">最后一条</n-button>
+            </n-space>
+        </n-space>
+      
       </div>
     </div>
   </n-modal>
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import {
-  NModal, NForm, NFormItem, NInput, NDatePicker, NDivider, NDescriptions, NDescriptionsItem
+  NModal, NForm, NFormItem, NInput, NDatePicker, NDivider, NDescriptions, NDescriptionsItem,
+  NSelect, NButton, NCheckbox, NCheckboxGroup, useMessage
 } from 'naive-ui'
 import * as echarts from 'echarts'
+import { fetchHistoryList } from '../api/task'
+import { stageMarkText, markTcpAvailable, markTcpConfigPort } from '../utils/markTcp'
 
 // ================= 外部数据 =================
-// task：当前校验编号的任务行（Home 传入，/c/task/list 数据）
+// task：当前校验编号的任务行（Home 传入，/c/task/list 数据）；存盘后为 null
 // curves：该单号抓取的定压记录曲线（PressureMonitorNew 曲线抓取产出，1~3 条）
 const props = defineProps({
   task: { type: Object, default: null },
   curves: { type: Array, default: () => [] }
 })
 
+const message = useMessage()
 const showModal = ref(false)
+
+// 历史记录（后端 /c/history/list：已出结果工单，按校验时间倒序，第一条即最近一次）
+const CURRENT_KEY = '__current__'
+const loading = ref(false)
+const queryCode = ref('')
 const dateRange = ref(null)
+const historyList = ref([])
+const selectedId = ref(null)
+// 当天/条件查不到记录、兜底展示最近一次时的说明（正常查询为空）
+const fallbackNote = ref('')
+
+// 选中的历史记录：选中「当前校验（未存盘）」时为 null，走本地 props 数据
+const record = computed(() => {
+  if (selectedId.value === CURRENT_KEY) return null
+  return historyList.value.find((r) => r.id === selectedId.value) || null
+})
 
 // 空值显示 --
 const fmtV = (val) => (val === null || val === undefined || val === '' ? '--' : val)
 const fmtPeak = (p) => (p === null || p === undefined || !Number.isFinite(Number(p)) ? '--' : Number(p).toFixed(2))
 
+// 后端时间（2026-11-23 17:09:39）→ 2026年11月23日
+const fmtDate = (s) => {
+  if (!s) return '--'
+  const d = new Date(String(s).replace(/-/g, '/'))
+  if (Number.isNaN(d.getTime())) return String(s).slice(0, 10) || '--'
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+// 日期选择器时间戳 → Y-m-d（后端过滤参数）
+const pad2 = (n) => String(n).padStart(2, '0')
+const fmtDateParam = (ts) => {
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+// 下拉选项：当前校验（未存盘，有任务时才出现） + 查到的历史记录
+const recordOptions = computed(() => {
+  const opts = []
+  if (props.task) {
+    opts.push({ label: `当前校验（未存盘）｜${props.task.orderCode || '--'}`, value: CURRENT_KEY })
+  }
+  historyList.value.forEach((r) => {
+    const verdict = r.testStatus ? `｜${r.testStatus}` : ''
+    opts.push({
+      label: `${r.orderCode || '--'}｜${fmtDate(r.inspectorTime)}｜${r.custName || '--'}${verdict}`,
+      value: r.id
+    })
+  })
+  return opts
+})
+
+// 当天 0 点时间戳（日期选择器默认值、查询参数都按当天算）
+const todayStart = () => {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+const recordTip = computed(() => {
+  if (loading.value) return '正在查询…'
+  if (fallbackNote.value) return fallbackNote.value
+  if (!historyList.value.length) return '未查询到校验记录'
+  const idx = recordOptions.value.findIndex((o) => o.value === selectedId.value)
+  return `共 ${historyList.value.length} 条历史记录${idx >= 0 ? `，当前第 ${idx + 1} 条` : ''}`
+})
+
+// 校验日期：当天（当前任务未存盘时展示）
+const todayText = computed(() => {
+  const n = new Date()
+  return `${n.getFullYear()}年${n.getMonth() + 1}月${n.getDate()}日`
+})
+
+// 设备信息：优先所选历史记录，其次当前任务
+const info = computed(() => {
+  const r = record.value
+  if (r) {
+    return {
+      custName: r.custName,
+      equipType: r.equipType,
+      vavleType: r.vavleType,
+      workingPress: r.workingPress,
+      setPress: r.setPress,
+      manufacturer: r.manufacturer,
+      vavleModel: r.vavleModel,
+      workingMedia: r.workingMedia,
+      pressClassRangeMin: r.pressClassRangeMin,
+      pressClassRangeMax: r.pressClassRangeMax,
+      orderCode: r.orderCode,
+      tightnessPress: r.tightnessPress,
+      testMedia: r.testMedia,
+      dateText: fmtDate(r.inspectorTime)
+    }
+  }
+  const t = props.task || {}
+  return {
+    custName: t.custName,
+    equipType: t.equipType,
+    vavleType: t.vavleType,
+    workingPress: t.workingPress,
+    setPress: t.setPress,
+    manufacturer: t.manufacturer,
+    vavleModel: t.vavleModel,
+    workingMedia: t.workingMedia,
+    pressClassRangeMin: t.pressClassRangeMin,
+    pressClassRangeMax: t.pressClassRangeMax,
+    orderCode: t.orderCode,
+    tightnessPress: t.tightnessPress,
+    testMedia: t.testMedia,
+    // 当前任务未存盘：校验日期按当天显示；什么都没有时留空
+    dateText: t.orderCode ? todayText.value : '--'
+  }
+})
+
+// 维护检修说明：B 端提交结果时多选（解体、清洗、除锈 / 先脱脂 / 经解体检查合格 / 其他），
+// 存 workorder_result.maintenance_info（多项用「；」拼接），这里还原成复选框勾选状态（只读展示）
+const MAINTAIN_OPTIONS = ['解体、清洗、除锈', '先脱脂', '经解体检查合格', '其他']
+const maintainPicked = computed(() => {
+  const raw = String(record.value?.maintenanceInfo || '').trim()
+  if (!raw) return []
+  const picked = raw.split(/[；;]/).map((s) => s.trim()).filter(Boolean)
+  return MAINTAIN_OPTIONS.filter((o) => picked.some((p) => p === o || p.includes(o)))
+})
+const maintainOtherLabel = computed(() => {
+  const raw = String(record.value?.maintenanceInfo || '').trim()
+  return raw ? '其他' : '其他：暂无'
+})
+
+// 整体校验结论：整行只显示一个结论。优先取存盘时的结论（与报告一致）；
+// 未存盘的当前任务按 ±3% 逐条判定后汇总（全部合格才显示合格）
+const overallConclusion = computed(() => {
+  const st = String(record.value?.testStatus || '').trim()
+  if (st) return st
+  const verdicts = displayCurves.value.map(verdictOf)
+  if (!verdicts.length) return '待判定'
+  return verdicts.every((v) => v === '合格') ? '合格' : '不合格'
+})
+
 // 单条记录的单次校验结论：峰值落在要求整定压力 ±3% 内 → 合格，否则不合格（与整定压力判定同一规则）
 const verdictOf = (curve) => {
-  const setP = Number(props.task?.setPress)
+  const setP = Number(info.value.setPress)
   const peak = Number(curve?.peak)
   if (!Number.isFinite(setP) || setP <= 0 || !Number.isFinite(peak)) return '待判定'
   if (peak > setP * 1.03) return '不合格'
@@ -116,20 +320,18 @@ const verdictOf = (curve) => {
 
 // 压力级别范围：压力级别下限 ~ 上限
 const pressClassRange = computed(() => {
-  const lo = props.task?.pressClassRangeMin
-  const hi = props.task?.pressClassRangeMax
+  const lo = info.value.pressClassRangeMin
+  const hi = info.value.pressClassRangeMax
+  if (lo === null && hi === null) return '--'
   if (lo === undefined && hi === undefined) return '--'
   return `${fmtV(lo)} - ${fmtV(hi)}`
 })
 
-// 校验日期：当天
-const todayText = computed(() => {
-  const n = new Date()
-  return `${n.getFullYear()}年${n.getMonth() + 1}月${n.getDate()}日`
-})
-
-// 执行标准：填写评论里选中的标准（localStorage 持久化，CommentFormModal 写入）
+// 执行标准：优先用所选历史记录落库的 execStandard（存盘时随评论表单写入），
+// 没有再回退 localStorage（当前任务填写的评论，CommentFormModal 持久化）
 const standardText = computed(() => {
+  const saved = String(record.value?.execStandard || '').trim()
+  if (saved) return saved
   try {
     const arr = JSON.parse(window.localStorage.getItem('pm-standard-selected') || 'null')
     if (Array.isArray(arr) && arr.length) return arr.join('；')
@@ -139,49 +341,68 @@ const standardText = computed(() => {
 
 // ================= 定压记录曲线 =================
 const REC_LABELS = ['第一次', '第二次', '第三次']
-// 最多展示前 3 段曲线
-const displayCurves = computed(() => (props.curves || []).slice(0, 3))
+// 历史记录取后端存的 3 段曲线；当前任务取内存里已抓取的（最多 3 段）
+const displayCurves = computed(() =>
+  record.value ? (record.value.curves || []).slice(0, 3) : (props.curves || []).slice(0, 3)
+)
 
 // 动态收集图表容器 DOM
 const chartEls = []
 const setChartRef = (el, i) => { chartEls[i] = el }
 let chartInstances = []
 
-// 👇 获取当天时间范围
-const getTodayRange = () => {
-  const now = new Date()
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59).getTime()
-  return [start, end]
-}
-
 // 曲线图表配置：绿色平滑曲线 + 浅色面积填充，Y 轴上限按峰值放大
+// X 轴 = 时间(s)：101 个采样点均分曲线记录时长（存盘时记录，旧数据无时长按 10s 兜底）
 const getChartOption = (curve) => {
   const peak = Number(curve?.peak)
   const yMax = Number.isFinite(peak) && peak > 0
     ? Math.max(Math.ceil(peak * 1.3 * 10) / 10, 0.2)
     : 1.0
+  // 曲线记录时长（秒）：优先取存盘/内存里的 dur，缺失时从 startTime/endTime 现算，旧数据无时长按 10s 兜底
+  const dur = Number(curve?.dur) || (curve?.startTime && curve?.endTime
+    ? (Number(curve.endTime) - Number(curve.startTime)) / 1000
+    : NaN)
+  const xMax = Number.isFinite(dur) && dur > 0 ? Math.round(dur * 10) / 10 : 10
   return {
-    grid: { top: 10, right: 10, bottom: 20, left: 40 },
-    tooltip: { trigger: 'axis' },
+    grid: { top: 10, right: 12, bottom: 36, left: 52 },
+    tooltip: {
+      trigger: 'axis',
+      formatter: (ps) => {
+        const p = ps[0]
+        return `时间 ${Number(p.data[0]).toFixed(1)}s<br/>压力 ${Number(p.data[1]).toFixed(3)} MPa`
+      }
+    },
     xAxis: {
-      type: 'category',
-      data: Array.from({ length: 101 }, (_, i) => i),
-      boundaryGap: false,
-      axisLine: { lineStyle: { color: '#333' } },
-      axisLabel: { color: '#666', fontSize: 10, interval: 9 } // 每 10 个刻度显示一次
+      type: 'value',
+      min: 0,
+      max: xMax,
+      name: '时间(s)',
+      nameLocation: 'middle',
+      nameGap: 20,
+      nameTextStyle: { color: '#333', fontSize: 11 },
+      axisLine: { show: true, lineStyle: { color: '#333' } },
+      axisLabel: {
+        color: '#666', fontSize: 10,
+        formatter: (v) => (xMax >= 10 ? Math.round(v) : v.toFixed(1))
+      },
+      splitLine: { show: true, lineStyle: { color: '#eee' } }
     },
     yAxis: {
       type: 'value',
       min: 0,
       max: yMax,
+      name: '压力(MPa)',
+      nameLocation: 'middle',
+      nameRotate: 90,
+      nameGap: 38,
+      nameTextStyle: { color: '#333', fontSize: 11 },
       axisLine: { show: true, lineStyle: { color: '#333' } },
       axisLabel: { color: '#666', fontSize: 10, formatter: (v) => v.toFixed(2) },
       splitLine: { lineStyle: { color: '#eee' } }
     },
     series: [
       {
-        data: curve?.points || [],
+        data: (curve?.points || []).map((p, i) => [(i / 100) * xMax, p]),
         type: 'line',
         smooth: true,
         symbol: 'none',
@@ -207,12 +428,279 @@ const initCharts = () => {
   })
 }
 
+// 切换记录 / 查询结果变化后重绘曲线（v-if 重建 DOM，需等下一帧）
+watch(displayCurves, () => {
+  if (!showModal.value) return
+  nextTick(() => initCharts())
+})
+
+// 按当前查询条件拉一次
+const queryOnce = () => {
+  const range = dateRange.value
+  return fetchHistoryList({
+    orderCode: (queryCode.value || '').trim(),
+    dateStart: range && range[0] ? fmtDateParam(range[0]) : '',
+    dateEnd: range && range[1] ? fmtDateParam(range[1]) : '',
+    limit: 50
+  })
+}
+
+// 查询历史记录：preferCurrent=true 时优先选中「当前校验（未存盘）」
+// fallbackLatest=true（打开弹窗时）：当前条件（默认当天）查不到，就放开条件展示最近一次
+const loadHistory = async (preferCurrent = false, fallbackLatest = false) => {
+  loading.value = true
+  fallbackNote.value = ''
+  try {
+    let list = (await queryOnce())?.list || []
+    if (!list.length && fallbackLatest && (dateRange.value || (queryCode.value || '').trim())) {
+      const latest = await fetchHistoryList({ limit: 50 })
+      if (latest?.list?.length) {
+        list = latest.list
+        fallbackNote.value = `未查询到符合条件的记录，已展示最近一次（${fmtDate(latest.list[0].inspectorTime)}）`
+      }
+    }
+    historyList.value = list
+    if (preferCurrent && props.task) {
+      selectedId.value = CURRENT_KEY
+    } else {
+      // 默认/查询后选中最新一条（后端已按校验时间倒序）
+      selectedId.value = historyList.value.length ? historyList.value[0].id : (props.task ? CURRENT_KEY : null)
+    }
+  } catch (e) {
+    historyList.value = []
+    selectedId.value = props.task ? CURRENT_KEY : null
+    message.error(e.message || '查询校验记录失败')
+  } finally {
+    loading.value = false
+    nextTick(() => initCharts())
+  }
+}
+
+// 点「查询」：按当前条件查，结果默认选最新一条。
+// 只按日期筛选时若查不到，兜底展示最近一次；指定了校验编码则如实显示查不到
+const doQuery = () => loadHistory(false, !(queryCode.value || '').trim())
+
+// ================= 记录翻页（第一条 / 上一条 / 下一条 / 最后一条） =================
+const navIndex = computed(() => recordOptions.value.findIndex((o) => o.value === selectedId.value))
+const navPos = computed(() => Math.max(navIndex.value, 0) + 1)
+const canPrev = computed(() => navIndex.value > 0)
+const canNext = computed(() => navIndex.value >= 0 && navIndex.value < recordOptions.value.length - 1)
+const gotoRecord = (idx) => {
+  const opts = recordOptions.value
+  if (!opts.length || idx < 0 || idx >= opts.length) return
+  selectedId.value = opts[idx].value
+}
+
+// ================= 打标数据导出（连续导出 / 导出为txt / 一键打标） =================
+const continuousExport = ref(false)
+
+// 日期 → [年个位, 年两位, 年四位, 月, 日]（对齐打标样例的日期拆位：6,26,2026,04,21）
+const pad2n = (n) => String(n).padStart(2, '0')
+const dateParts = (d) => [
+  String(d.getFullYear() % 10),
+  String(d.getFullYear() % 100),
+  String(d.getFullYear()),
+  pad2n(d.getMonth() + 1),
+  pad2n(d.getDate())
+]
+
+// 下次校验日期 = 校验日期 + 周期年 − 1 天（与报告/铭牌口径一致）
+const nextCheckDate = (rec) => {
+  const base = rec?.inspectorTime ? new Date(String(rec.inspectorTime).replace(/-/g, '/')) : null
+  if (!base || Number.isNaN(base.getTime())) return null
+  const period = Math.max(1, Number(rec.periodYears) || 1)
+  const d = new Date(base)
+  d.setFullYear(d.getFullYear() + period)
+  d.setDate(d.getDate() - 1)
+  return d
+}
+
+// 一条打标数据 = 20 列逗号分隔（列位对齐科峰打标机样例行：
+// 06,0.00,0,00,6,26,2026,04,21,7,27,2027,04,20,/,编号,二维码URL,产品编号,,25）
+const buildMarkRow = (rec) => {
+  const chk = rec?.inspectorTime ? new Date(String(rec.inspectorTime).replace(/-/g, '/')) : null
+  const nxt = nextCheckDate(rec)
+  const dParts = chk && !Number.isNaN(chk.getTime()) ? dateParts(chk) : ['', '', '', '', '']
+  const nParts = nxt ? dateParts(nxt) : ['', '', '', '', '']
+  const sp = Number(rec?.setPress) || 0
+  return [
+    pad2n(chk ? chk.getFullYear() % 10 : 0),        // 1 校验年个位两位补零（样例 06，口径待打标端确认）
+    sp.toFixed(2),                                  // 2 要求整定压力
+    String(Math.floor(sp)),                         // 3 整定压力整数位
+    sp.toFixed(2).split('.')[1] || '00',            // 4 整定压力小数两位
+    dParts[0], dParts[1], dParts[2], dParts[3], dParts[4],   // 5-9 校验日期拆位
+    nParts[0], nParts[1], nParts[2], nParts[3], nParts[4],   // 10-14 下次校验日期拆位
+    '/',                                            // 15 分隔符（样例固定）
+    rec?.orderCode || '',                           // 16 校验编号
+    rec?.reportUrl || '',                           // 17 报告二维码地址
+    rec?.manuNo || '',                              // 18 产品编号
+    '',                                             // 19 空列（样例为空）
+    rec?.diameterNominal ?? ''                      // 20 公称通径（样例 25，口径待打标端确认）
+  ].join(',')
+}
+
+// ================= 一键打标（金特镭 SeaCAD 模板对接） =================
+// 两种对接模式（参考打标机实拍：模板「一键打标202607.otrx」按 9 段字段布局）：
+// ① 文件（TXT）元素：说明书 4.8.4.7，每个框位按【行号】关联 txt 文件，
+//    输出 9 行（纯 ASCII）：1校验编号 2整定压力 3-5校验日期年/月/日(年2位)
+//    6-8下次校验年/月/日(年2位) 9二维码内容
+// ② 网络通讯元素：说明书 4.8.4.5，打标软件标刻时作为 TCP 客户端向 C 端发送命令，
+//    C 端回一 行逗号分隔文本（同样 9 段）：编号,压力,年,月,日,年,月,日,二维码
+//    （实拍样例：36006,0.30,26,11,24,27,11,23,<二维码URL>）
+const buildMarkLines = (rec) => {
+  const chk = rec?.inspectorTime ? new Date(String(rec.inspectorTime).replace(/-/g, '/')) : null
+  const nxt = nextCheckDate(rec)
+  const ok = (d) => d && !Number.isNaN(d.getTime())
+  return [
+    rec?.orderCode || '',                                            // 1 校验编号
+    (Number(rec?.setPress) || 0).toFixed(2),                         // 2 整定压力
+    ok(chk) ? pad2n(chk.getFullYear() % 100) : '',                   // 3 校验年(2位)
+    ok(chk) ? pad2n(chk.getMonth() + 1) : '',                        // 4 校验月
+    ok(chk) ? pad2n(chk.getDate()) : '',                             // 5 校验日
+    ok(nxt) ? pad2n(nxt.getFullYear() % 100) : '',                   // 6 下次年(2位)
+    ok(nxt) ? pad2n(nxt.getMonth() + 1) : '',                        // 7 下次月
+    ok(nxt) ? pad2n(nxt.getDate()) : '',                             // 8 下次日
+    rec?.reportUrl || ''                                             // 9 二维码内容
+  ]
+}
+
+// 网络通讯应答行：按打标模板「一键打标.orzx」内嵌的原始样例格式（26 段逗号分隔）生成。
+// 模板按逗号分割后取段分发（POS=段号 → NAME=对象）：
+//   seg2→整定压力框  seg12/14/15→校验年/月/日  seg17/19/20→下次校验年/月/日
+//   seg23→二维码     seg24→校验编号框（段5~10未被引用，按样例补零）
+// 样例：ZL2606014,0.84,0,84,0.84,0,-16,0.76,0,-24,6,26,2026,06,10,7,27,2027,06,09,/,ZL2606014,http://...,783472,,15
+const buildMarkCsvLine = (rec) => {
+  const chk = rec?.inspectorTime ? new Date(String(rec.inspectorTime).replace(/-/g, '/')) : null
+  const nxt = nextCheckDate(rec)
+  const ok = (d) => d && !Number.isNaN(d.getTime())
+  const dP = ok(chk) ? dateParts(chk) : ['', '', '', '', '']
+  const nP = ok(nxt) ? dateParts(nxt) : ['', '', '', '', '']
+  const sp = Number(rec?.setPress) || 0
+  const manuNo = rec?.manuNo || ''
+  return [
+    manuNo,                                          // 1 产品编号
+    sp.toFixed(2),                                   // 2 整定压力
+    String(Math.floor(sp)),                          // 3 压力整数位
+    sp.toFixed(2).split('.')[1] || '00',             // 4 压力小数两位
+    sp.toFixed(2),                                   // 5 辅助字段（样例同压力）
+    '0',                                             // 6 辅助字段（未被引用）
+    '0',                                             // 7 辅助字段（样例 -16）
+    '0',                                             // 8 辅助字段（样例 0.76）
+    '0',                                             // 9 辅助字段（未被引用）
+    '0',                                             // 10 辅助字段（样例 -24）
+    dP[0], dP[1], dP[2], dP[3], dP[4],               // 11-15 校验日期拆位
+    nP[0], nP[1], nP[2], nP[3], nP[4],               // 16-20 下次校验日期拆位
+    '/',                                             // 21 分隔符（样例固定）
+    manuNo,                                          // 22 产品编号（样例与段1相同）
+    rec?.reportUrl || '',                            // 23 二维码地址
+    rec?.orderCode || '',                            // 24 校验编号
+    '',                                              // 25 空（样例为空）
+    rec?.diameterNominal ?? ''                       // 26 公称通径（样例 15）
+  ].join(',')
+}
+
+// 打标 txt 落盘路径（打标软件模板里按此路径关联文件）；可在控制台改 localStorage['markFilePath']
+const MARK_FILE_DEFAULT = 'D:\\打标数据\\mark_data.txt'
+const markFilePath = () => localStorage.getItem('markFilePath') || MARK_FILE_DEFAULT
+
+// Electron 渲染进程（nodeIntegration）可直写本地文件；浏览器调试降级为下载
+const nodeFs = () => {
+  try {
+    return typeof window.require === 'function' ? window.require('fs') : null
+  } catch (e) {
+    return null
+  }
+}
+
+const downloadTextFile = (content, filename) => {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const downloadMarkTxt = (records, filename) => {
+  const content = records.map(buildMarkRow).join('\r\n') + '\r\n'
+  downloadTextFile(content, filename)
+}
+
+const MARK_TIP = '字段顺序：1校验编号 2整定压力 3~5校验日期(年月日) 6~8下次校验(年月日) 9二维码内容；推荐每个框位绑一个「网络通讯」元素、命令填 GET1~GET9 取对应字段'
+
+// 导出为txt：勾选「连续导出」时导出当前查询的全部记录，否则只导当前选中记录
+const exportMarkTxt = () => {
+  let targets = []
+  if (continuousExport.value) {
+    targets = historyList.value
+  } else if (record.value) {
+    targets = [record.value]
+  }
+  if (!targets.length) {
+    message.warning(continuousExport.value ? '当前查询没有可导出的记录' : '请先选中一条已存盘的校验记录')
+    return
+  }
+  const name = continuousExport.value
+    ? `打标数据_${targets.length}条_${new Date().toISOString().slice(0, 10)}.txt`
+    : `打标数据_${targets[0].orderCode || '未编号'}.txt`
+  downloadMarkTxt(targets, name)
+  message.success(`已导出 ${targets.length} 条打标数据：${name}`)
+}
+
+// 一键打标：双模式同时生效——
+// ① 网络通讯模式：把当前记录的 9 段逗号文本暂存到 C 端 TCP 应答服务（markTcp.js），
+//    打标软件标刻时向该端口发请求即取走该文本（Electron 环境）；
+// ② 文件模式：把 9 行文本写入打标软件关联的 txt 文件（Electron 环境）；
+// 浏览器环境无 node 能力，两者均降级为下载文件手动处理
+const oneKeyMark = async () => {
+  const rec = record.value
+  if (!rec?.orderCode) {
+    message.warning(props.task ? '当前校验尚未存盘，请先存盘后再打标' : '请先选中一条已存盘的校验记录')
+    return
+  }
+  if (!rec.reportUrl) {
+    message.warning('该记录还没有报告链接，请等报告生成后（存盘成功）再打标')
+    return
+  }
+  // ① 网络通讯模式：暂存应答文本并确保 TCP 服务监听
+  if (markTcpAvailable()) {
+    const r = await stageMarkText(buildMarkCsvLine(rec), rec.orderCode)
+    if (r.ok) {
+      message.success(`打标数据已就绪（${rec.orderCode}），TCP 应答服务监听端口 ${r.port}。请在打标软件「网络通讯」元素中把 IP 指向本机、端口填 ${r.port}，点击标刻即可取数`)
+    } else {
+      message.warning(`TCP 应答服务启动失败：${r.error}。仍可用文件模式打标`)
+    }
+  }
+  // ② 文件模式：写 txt
+  const content = buildMarkLines(rec).join('\r\n') + '\r\n'
+  const fs = nodeFs()
+  if (fs) {
+    try {
+      const p = markFilePath()
+      fs.mkdirSync(p.replace(/[\\/][^\\/]+$/, ''), { recursive: true })
+      fs.writeFileSync(p, content, 'utf8')
+      message.success(`打标数据已写入 ${p}（${rec.orderCode}）。文件模式请在软件「文件(TXT)」元素中按行号关联：${MARK_TIP}`)
+    } catch (e) {
+      message.error('写入打标文件失败：' + (e?.message || e) + '。可用浏览器导出 txt 手动拷贝到打标机')
+    }
+  } else {
+    downloadTextFile(content, `打标数据_${rec.orderCode}.txt`)
+    message.success(`已下载 ${rec.orderCode} 的打标数据。请放到打标机模板关联的 txt 文件位置。${MARK_TIP}`)
+  }
+}
+
 const open = () => {
   showModal.value = true
-  dateRange.value = getTodayRange()
-  nextTick(() => {
-    initCharts()
-  })
+  queryCode.value = ''
+  // 校验日期默认填当天
+  dateRange.value = [todayStart(), todayStart()]
+  historyList.value = []
+  fallbackNote.value = ''
+  continuousExport.value = false
+  selectedId.value = props.task ? CURRENT_KEY : null
+  nextTick(() => initCharts())
+  loadHistory(true, true)
 }
 
 defineExpose({ open })
@@ -227,7 +715,10 @@ $bg-panel: #fafafa;
 $border-color: #e8e8e8;
 
 .preview-container {
-  padding: 10px;
+  padding: 10px 10px 0;
+  max-height: calc(90vh - 120px);
+  overflow-y: auto;
+  overflow-x: hidden;
   color: $text-main;
   font-family: "Helvetica Neue", Helvetica, "PingFang SC", "Microsoft YaHei", sans-serif;
 
@@ -257,6 +748,32 @@ $border-color: #e8e8e8;
     :deep(.n-form-item-label) {
       color: $text-label;
       font-weight: normal;
+    }
+  }
+
+  // 历史记录选择行：标签 + 下拉（自适应宽度，选项过长省略）+ 条数提示
+  .record-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 12px;
+    margin-top: 12px;
+
+    .record-label {
+      flex-shrink: 0;
+      font-size: 14px;
+      color: $text-label;
+    }
+    .record-select {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: 560px;
+    }
+    .record-tip {
+      flex-shrink: 0;
+      font-size: 12px;
+      color: $text-label;
+      white-space: nowrap;
     }
   }
 
@@ -296,7 +813,7 @@ $border-color: #e8e8e8;
 
     .charts-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 16px;
 
       .chart-card {
@@ -312,30 +829,37 @@ $border-color: #e8e8e8;
         }
 
         .chart-header {
-          display: flex;
-          align-items: baseline;
-          gap: 6px;
-          font-size: 14px;
-          font-weight: bold;
-          color: $text-main;
           margin-bottom: 12px;
           padding-bottom: 8px;
           border-bottom: 1px dashed $border-color;
+          color: $text-main;
 
-          .ch-no { flex-shrink: 0; }
-          .ch-sub {
-            flex: 1;
-            min-width: 0;
-            font-size: 12px;
-            font-weight: normal;
-            color: $text-label;
-            white-space: nowrap;
+          /* 第一行：第几次 + 说明；第二行：实测值（卡片较窄时不会挤在一起） */
+          .ch-line {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+            font-size: 14px;
+            font-weight: bold;
+
+            .ch-no { flex-shrink: 0; }
+            .ch-sub {
+              min-width: 0;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              font-size: 12px;
+              font-weight: normal;
+              color: $text-label;
+              white-space: nowrap;
+            }
           }
 
           .chart-val {
-            flex-shrink: 0;
+            display: block;
+            margin-top: 2px;
             color: $primary-color;
             font-size: 18px;
+            font-weight: bold;
             font-family: Consolas, Monaco, monospace;
             small {
               font-size: 12px;
@@ -349,27 +873,87 @@ $border-color: #e8e8e8;
           width: 100%;
           height: 200px;
         }
+      }
+    }
 
-        /* 曲线下方：定试验压力 + 校验结论（与校验台记录浏览一致） */
-        .chart-foot {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-top: 8px;
-          padding-top: 8px;
-          border-top: 1px dashed $border-color;
-          font-size: 13px;
+    /* 曲线下方信息行：标签 + 三列（与三张曲线卡片对齐），结论跨列，维护检修说明通栏 */
+    .curves-rows {
+      margin-top: 12px;
+      border: 1px solid $border-color;
+      border-radius: 6px;
+      overflow: hidden;
+
+      .cr-row {
+        display: grid;
+        grid-template-columns: 130px repeat(3, minmax(0, 1fr));
+        gap: 0 16px;
+        padding: 8px 16px;
+        font-size: 13px;
+        color: $text-main;
+        align-items: center;
+
+        & + .cr-row {
+          border-top: 1px solid $border-color;
+        }
+
+        .cr-label {
           color: $text-label;
+        }
 
-          .cf-item b {
-            color: $text-main;
-            font-family: Consolas, Monaco, monospace;
-            font-size: 15px;
+        .cr-cell {
+          font-family: Consolas, Monaco, monospace;
+          font-size: 15px;
+          font-weight: 600;
+
+          small {
+            font-size: 12px;
+            font-weight: normal;
+            color: $text-label;
           }
-          .cf-pass b { color: #52c41a; }
-          .cf-fail b { color: #f5222d; }
+        }
+
+        /* 校验结论整行只显示一个，跨三列 */
+        .cr-conclusion {
+          grid-column: 2 / -1;
+        }
+
+        .cr-pass { color: #52c41a; }
+        .cr-fail { color: #f5222d; }
+      }
+
+      /* 维护检修说明：通栏、浅底，复选框只读展示 */
+      .cr-maintain {
+        grid-template-columns: 130px 1fr;
+        background: $bg-panel;
+        padding-top: 10px;
+        padding-bottom: 10px;
+
+        .cr-boxes {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px 28px;
+
+          :deep(.n-checkbox__label) {
+            color: $text-main;
+            font-size: 13px;
+          }
         }
       }
+    }
+
+    /* 底部操作条：连续导出 / 导出为txt / 一键打标 / 记录翻页（滚动时吸底） */
+    .action-bar {
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 12px -10px 0;
+      padding: 10px 14px;
+      background: #ffffff;
+      border-top: 1px solid $border-color;
+     
     }
   }
 }

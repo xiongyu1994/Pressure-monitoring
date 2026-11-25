@@ -91,3 +91,47 @@ export async function fetchDoneCount() {
   const auth = useAuthStore()
   return apiGet('/c/task/done', {}, auth.token)
 }
+
+// 历史校验记录（校验记录预览弹窗）：默认按校验时间倒序，第一条即最近一次校验记录
+// GET /c/history/list?orderCode=&dateStart=&dateEnd=&limit=
+// 返回 { list: [{ id, orderCode, inspectorTime, 设备信息…, curves: [{ no, peak, points }] }], total }
+export async function fetchHistoryList({
+  orderCode = '',
+  dateStart = '',
+  dateEnd = '',
+  limit = 50
+} = {}) {
+  if (!isRemoteAuth) {
+    // 本地演示模式：用假数据合成 2 条历史记录（正弦曲线 101 点）
+    const mockCurve = (peak) =>
+      Array.from({ length: 101 }, (_, i) => {
+        const x = i / 100
+        return Number((peak * Math.sin(Math.PI * Math.min(x * 1.2, 1))).toFixed(3))
+      })
+    const list = MOCK_TASKS.filter((t) => t.status === 'audit').slice(0, 2).map((t, idx) => ({
+      id: 9000 + idx,
+      orderCode: t.orderCode,
+      inspectorTime: `2026-11-2${3 - idx} 15:0${idx}:00`,
+      inspector: t.inspector,
+      custName: t.custName,
+      equipType: '安全阀',
+      vavleType: t.vavleModel,
+      vavleModel: t.vavleModel,
+      workingPress: t.workingPress,
+      setPress: t.setPress,
+      tightnessPress: t.tightnessPress,
+      manufacturer: '--',
+      workingMedia: '蒸汽',
+      pressClassRangeMin: '0.5',
+      pressClassRangeMax: '0.7',
+      testMedia: '空气',
+      testStatus: '合格',
+      note: '',
+      curves: [1, 2, 3].map((no) => ({ no, peak: Number(t.setPress) || 0.8, points: mockCurve(Number(t.setPress) || 0.8), dur: 12.4 + no * 0.7 }))
+    }))
+    const match = (v, k) => !k || String(v || '').toLowerCase().includes(k.toLowerCase())
+    return { list: list.filter((r) => match(r.orderCode, orderCode)), total: list.length }
+  }
+  const auth = useAuthStore()
+  return apiGet('/c/history/list', { orderCode, dateStart, dateEnd, limit }, auth.token)
+}
