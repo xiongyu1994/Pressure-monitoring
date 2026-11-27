@@ -336,6 +336,11 @@ const handleOpenTaskModal = (item) => {
         message.warning(tabLockTip(item.name))
         return
     }
+    // 校压力：触发实时曲线组件的零点校准逻辑（发 zeroCalibrate 指令给 Node 后端）
+    if (item.name === 'calibrate') {
+        monitorRef.value?.handleCalibrate()
+        return
+    }
     // 存盘：提交校验结果（不切换左侧图表模式，提交成功后清空当前任务）
     if (item.name === 'save') {
         handleSave()

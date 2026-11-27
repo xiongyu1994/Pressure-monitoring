@@ -253,6 +253,7 @@ watchEffect(() => {
 //   每个校验单号总共抓取 3 次；抓取纯后台进行，不打断实时曲线。
 // 「开始/结束」均支持 %（按整定压力折算）或 MPa（直接值）；结束阈值应低于开始阈值。
 import { useSettingsStore, RANGE_CHANNELS, resolveEffectiveChannel } from '@/store/useSettingsStore'
+import { dialog, message } from '@/utils/feedback'
 const settingsStore = useSettingsStore()
 
 const CURVE_COUNT = 3   // 每个校验单号总共抓取 3 次曲线记录
@@ -418,7 +419,7 @@ const resetPeak = () => {
   samplePos = 0
   resetYAxis()
 }
-defineExpose({ resetPeak, deleteCurves })
+
 
 // ================= 降压密封模式 =================
 const sealRunning = ref(false)          // 密封试验进行中
@@ -651,7 +652,7 @@ const switchAddress = (addr) => {
   if (currentAddress.value === addr) return // 如果点的还是当前地址，不处理
   
   if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
-    alert('WebSocket 未连接，无法切换！')
+    message.warning('WebSocket 未连接，无法切换！')
     return
   }
 
@@ -671,29 +672,27 @@ const switchAddress = (addr) => {
   }
 }
 
-// ================= ⚠️ 新增：零点校准处理逻辑 =================
+// ================= 零点校准处理逻辑 =================
 const handleCalibrate = () => {
   if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
-    alert('WebSocket 未连接，无法发送指令！')
+    message.warning('WebSocket 未连接，无法发送校准指令')
     return
   }
 
-  // 二次确认，防止误触
-  // const confirmMsg = '确认执行零点校准吗？\n\n⚠️ 请务必确保当前传感器未受压（空载/通大气状态），否则校准后数据将严重偏差！'
-  // if (!confirm(confirmMsg)) return
-
-  // 更新按钮状态
-  isCalibrating.value = true
-
-  // 发送指令给 Node.js 后端
-  wsInstance.send(JSON.stringify({ action: 'zeroCalibrate' }))
-  
-  // 设定一个超时机制，防止前端按钮一直卡住（后端返回成功/失败会提前解除）
-  setTimeout(() => {
-    if (isCalibrating.value) {
-      isCalibrating.value = false
+  // 二次确认，防止误触：传感器必须未受压（空载/通大气），否则校准后数据将严重偏差
+  dialog.warning({
+    title: '零点校准',
+    content: '确认执行零点校准吗？请务必确保当前传感器未受压（空载/通大气状态），否则校准后数据将严重偏差！',
+    positiveText: '开始校准',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      isCalibrating.value = true
+      // 发送指令给 Node.js 后端
+      wsInstance.send(JSON.stringify({ action: 'zeroCalibrate' }))
+      // 超时兜底：防止后端无响应时按钮一直卡住（后端返回成功/失败会提前解除）
+      setTimeout(() => { isCalibrating.value = false }, 5000)
     }
-  }, 5000)
+  })
 }
 
 // ================= 生成二维码逻辑 =================
@@ -857,13 +856,16 @@ const connectWs = () => {
       if (isPaused.value) return; 
       
       const d = JSON.parse(ev.data)
-      // ⚠️ 新增：处理后端发来的系统提示信息（包括校准状态）
+      // 处理后端发来的系统提示信息（包括校准状态）
       if (d.type === 'msg') {
-        console.log('系统消息:', d.message)
+        // 切换设备地址的提示不在前端展示（静默处理）
+        if (d.message.includes('切换到设备地址')) return
         // 如果包含“完成”或“失败”，解除校准按钮的锁定状态
         if (d.message.includes('完成') || d.message.includes('失败')) {
           isCalibrating.value = false
-          alert(d.message) // 给用户弹窗提示结果
+          d.message.includes('失败') ? message.error(d.message) : message.success(d.message)
+        } else {
+          message.info(d.message)
         }
         return; // 系统消息不参与图表和压力数据的处理，直接返回
       }
@@ -973,6 +975,8 @@ const connectWs = () => {
   }
 }
 
+defineExpose({ resetPeak, deleteCurves, handleCalibrate })
+
 onMounted(() => {
   initChart()
   connectWs()
@@ -993,6 +997,7 @@ onUnmounted(() => {
   if (chartInstance) { chartInstance.dispose(); chartInstance = null }
   if (sealTimer) { clearInterval(sealTimer); sealTimer = null }
 })
+
 </script>
 
 <style scoped lang="scss">

@@ -44,8 +44,8 @@
             <td><input v-model="row.life2" class="cell-input" placeholder="YYYY-MM-DD" /></td>
             <td><input v-model="row.standard" class="cell-input" placeholder="标准器" /></td>
             <td><input v-model="row.stdLife" class="cell-input" placeholder="YYYY-MM-DD" /></td>
-            <td><input v-model="row.range" class="cell-input cell-center" placeholder="量程" /></td>
-            <td><input v-model="row.accuracy" class="cell-input cell-center" placeholder="精度" /></td>
+            <td class="col-hl"><input v-model="row.range" class="cell-input cell-input-hl cell-center" placeholder="量程" /></td>
+            <td class="col-hl"><input v-model="row.accuracy" class="cell-input cell-input-hl cell-center" placeholder="精度" /></td>
           </tr>
         </tbody>
       </table>
@@ -126,28 +126,56 @@ defineExpose({ open })
 
 .gauge-table {
   width: 100%;
-  border-collapse: collapse;
+  /* separate + spacing 0：sticky 表头在 collapse 模式下滚动时会闪烁出碎边框线，separate 才稳定 */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
 }
 
 .gauge-table th {
   position: sticky;
   top: 0;
+  z-index: 1;
   background: #2b5aa5;
   color: #fff;
   font-weight: 600;
   padding: 8px 4px;
-  border: 1px solid #1d4180;
+  border-right: 1px solid #1d4180;
+  border-bottom: 2px solid #1d4180;
   white-space: nowrap;
 }
 
+/* 表头首尾圆角贴合外框 */
+.gauge-table th:first-child { border-radius: 4px 0 0 0; }
+.gauge-table th:last-child { border-radius: 0 4px 0 0; }
+
 .gauge-table td {
-  border: 1px solid #d5dde8;
+  border-right: 1px solid #d5dde8;
+  border-bottom: 1px solid #d5dde8;
   padding: 3px 4px;
 }
 
+/* 末列去右边框，避免与外框叠加出双线 */
+.gauge-table td:last-child,
+.gauge-table th:last-child { border-right: none; }
+
 .gauge-table tr.active td {
   background: #e6eefb;
+}
+
+.gauge-table tr.active td.col-hl { background: #d9e7fa; }
+
+/* 量程 / 精度等级列：底色 + 加粗强调，一眼可辨 */
+.col-hl { background: #f0f7ff; }
+
+.cell-input-hl {
+  color: #2b5aa5;
+  font-weight: 700;
+}
+
+.cell-input-hl::placeholder {
+  color: #b6c6dd;
+  font-weight: 400;
 }
 
 .cell-center { text-align: center; }

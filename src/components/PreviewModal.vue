@@ -3,7 +3,7 @@
     v-model:show="showModal" 
     preset="card" 
     title="校验记录预览" 
-    style="width: 95vw; max-width: 1400px; height: 90vh;"
+    style="width: 95vw; max-width: 1400px; height: calc(100vh - 40px);"
     :bordered="false"
     :closable="true"
     class="preview-modal"
@@ -50,7 +50,7 @@
         </div>
       </div>
 
-      <n-divider style="margin: 16px 0;" />
+      <n-divider style="margin: 10px 0;" />
 
       <!-- 2. 基础信息区 (使用 Naive UI 的 Descriptions) -->
       <div class="info-section">
@@ -59,7 +59,7 @@
           <n-descriptions 
             label-placement="left" 
             bordered 
-            :column="3" 
+            :column="4" 
             size="small"
             class="custom-descriptions"
           >
@@ -84,7 +84,7 @@
         </div>
       </div>
 
-      <n-divider style="margin: 16px 0;" />
+      <n-divider style="margin: 10px 0;" />
 
       <!-- 3. 压力曲线图区：所选记录抓取的 3 段定压记录曲线 -->
       <div class="chart-section">
@@ -131,7 +131,7 @@
       </div>
 
       <!-- 4. 底部操作条：连续导出 / 导出为txt / 一键打标 / 记录翻页 -->
-      <div class="action-bar" style="margin-top: 12px;">
+      <div class="action-bar">
         <n-space align="center" justify="center">
             <n-checkbox v-model:checked="continuousExport" class="ab-continuous">连续导出</n-checkbox>
             <n-button size="small" @click="exportMarkTxt">导出为txt</n-button>
@@ -151,7 +151,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, watch } from 'vue'
+import { ref, computed, nextTick, watch, onUnmounted } from 'vue'
 import {
   NModal, NForm, NFormItem, NInput, NDatePicker, NDivider, NDescriptions, NDescriptionsItem,
   NSelect, NButton, NCheckbox, NCheckboxGroup, useMessage
@@ -328,7 +328,9 @@ const pressClassRange = computed(() => {
 })
 
 // 执行标准：优先用所选历史记录落库的 execStandard（存盘时随评论表单写入），
-// 没有再回退 localStorage（当前任务填写的评论，CommentFormModal 持久化）
+// 没有再回退 localStorage（当前任务填写的评论，CommentFormModal 持久化）；
+// 都没有（存量旧记录 + 本机没保存过勾选）时按默认三项展示（与存盘默认/记录报告兜底一致）
+const DEFAULT_STD_TEXT = 'TSG 92-2026；GB/T12241-2021；GB/T12243-2021'
 const standardText = computed(() => {
   const saved = String(record.value?.execStandard || '').trim()
   if (saved) return saved
@@ -336,7 +338,7 @@ const standardText = computed(() => {
     const arr = JSON.parse(window.localStorage.getItem('pm-standard-selected') || 'null')
     if (Array.isArray(arr) && arr.length) return arr.join('；')
   } catch (e) { /* 存储异常时显示默认 */ }
-  return '--'
+  return DEFAULT_STD_TEXT
 })
 
 // ================= 定压记录曲线 =================
@@ -426,6 +428,8 @@ const initCharts = () => {
       chartInstances.push(inst)
     }
   })
+  // 弹窗打开有过渡动画，动画结束后再校正一次图表尺寸
+  setTimeout(() => chartInstances.forEach((c) => c && c.resize()), 300)
 }
 
 // 切换记录 / 查询结果变化后重绘曲线（v-if 重建 DOM，需等下一帧）
@@ -433,6 +437,13 @@ watch(displayCurves, () => {
   if (!showModal.value) return
   nextTick(() => initCharts())
 })
+
+// 弹窗改为弹性布局后图表高度随窗口伸缩，窗口尺寸变化时同步重算
+const onWinResize = () => {
+  chartInstances.forEach((c) => c && c.resize())
+}
+window.addEventListener('resize', onWinResize)
+onUnmounted(() => window.removeEventListener('resize', onWinResize))
 
 // 按当前查询条件拉一次
 const queryOnce = () => {
@@ -715,10 +726,11 @@ $bg-panel: #fafafa;
 $border-color: #e8e8e8;
 
 .preview-container {
-  padding: 10px 10px 0;
-  max-height: calc(90vh - 120px);
-  overflow-y: auto;
-  overflow-x: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; // 一屏展示，不出现滚动条
   color: $text-main;
   font-family: "Helvetica Neue", Helvetica, "PingFang SC", "Microsoft YaHei", sans-serif;
 
@@ -727,9 +739,10 @@ $border-color: #e8e8e8;
     font-size: 15px;
     font-weight: bold;
     color: $primary-color;
-    margin-bottom: 12px;
+    margin-bottom: 8px;
     display: flex;
     align-items: center;
+    flex-shrink: 0;
 
     &::before {
       content: '';
@@ -743,6 +756,10 @@ $border-color: #e8e8e8;
   }
 
   // 查询表单微调
+  .query-section {
+    flex-shrink: 0;
+  }
+
   .query-form {
     padding-left: 12px;
     :deep(.n-form-item-label) {
@@ -757,7 +774,7 @@ $border-color: #e8e8e8;
     align-items: center;
     gap: 8px;
     padding-left: 12px;
-    margin-top: 12px;
+    margin-top: 8px;
 
     .record-label {
       flex-shrink: 0;
@@ -778,9 +795,13 @@ $border-color: #e8e8e8;
   }
 
   // 设备信息区
+  .info-section {
+    flex-shrink: 0;
+  }
+
   .info-wrapper {
     padding-left: 12px;
-    
+
     // 深度覆盖 Naive UI 表格的默认颜色，贴合工业风格
     :deep(.custom-descriptions) {
       .n-descriptions-table-border {
@@ -800,27 +821,39 @@ $border-color: #e8e8e8;
     }
   }
 
-  // 图表展示区
+  // 图表展示区：占据剩余高度，曲线卡片与图表自适应伸缩
   .chart-section {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     padding-left: 12px;
 
     .charts-empty {
-      padding: 30px 0;
-      text-align: center;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       color: #999;
       font-size: 13px;
     }
 
     .charts-grid {
+      flex: 1;
+      min-height: 0;
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-rows: minmax(0, 1fr);
       gap: 16px;
 
       .chart-card {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
         background: #ffffff;
         border: 1px solid $border-color;
         border-radius: 6px;
-        padding: 12px 16px;
+        padding: 8px 14px;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
         transition: box-shadow 0.3s;
 
@@ -829,8 +862,9 @@ $border-color: #e8e8e8;
         }
 
         .chart-header {
-          margin-bottom: 12px;
-          padding-bottom: 8px;
+          flex-shrink: 0;
+          margin-bottom: 6px;
+          padding-bottom: 6px;
           border-bottom: 1px dashed $border-color;
           color: $text-main;
 
@@ -858,7 +892,7 @@ $border-color: #e8e8e8;
             display: block;
             margin-top: 2px;
             color: $primary-color;
-            font-size: 18px;
+            font-size: 17px;
             font-weight: bold;
             font-family: Consolas, Monaco, monospace;
             small {
@@ -869,16 +903,19 @@ $border-color: #e8e8e8;
           }
         }
 
+        // 图表容器：固定高度，保证 echarts 有确定尺寸可绘制
         .chart-box {
           width: 100%;
-          height: 200px;
+          height: 180px;
+          flex-shrink: 0;
         }
       }
     }
 
     /* 曲线下方信息行：标签 + 三列（与三张曲线卡片对齐），结论跨列，维护检修说明通栏 */
     .curves-rows {
-      margin-top: 12px;
+      flex-shrink: 0;
+      margin-top: 10px;
       border: 1px solid $border-color;
       border-radius: 6px;
       overflow: hidden;
@@ -887,7 +924,7 @@ $border-color: #e8e8e8;
         display: grid;
         grid-template-columns: 130px repeat(3, minmax(0, 1fr));
         gap: 0 16px;
-        padding: 8px 16px;
+        padding: 6px 16px;
         font-size: 13px;
         color: $text-main;
         align-items: center;
@@ -925,8 +962,8 @@ $border-color: #e8e8e8;
       .cr-maintain {
         grid-template-columns: 130px 1fr;
         background: $bg-panel;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
 
         .cr-boxes {
           display: flex;
@@ -940,21 +977,40 @@ $border-color: #e8e8e8;
         }
       }
     }
+  }
 
-    /* 底部操作条：连续导出 / 导出为txt / 一键打标 / 记录翻页（滚动时吸底） */
-    .action-bar {
-      position: sticky;
-      bottom: 0;
-      z-index: 5;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 12px -10px 0;
-      padding: 10px 14px;
-      background: #ffffff;
-      border-top: 1px solid $border-color;
-     
-    }
+  /* 底部操作条：连续导出 / 导出为txt / 一键打标 / 记录翻页（固定底部，不随内容滚动） */
+  .action-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid $border-color;
+  }
+}
+</style>
+
+<style lang="scss">
+// n-modal 会把卡片传送到 body 下，scoped 样式匹配不到，弹窗骨架需用全局样式。
+// 卡片纵向 flex：头部固定，内容区撑满剩余高度并禁止滚动，整体一屏展示。
+.preview-modal {
+  display: flex;
+  flex-direction: column;
+
+  .n-card-header {
+    flex-shrink: 0;
+  }
+
+  .n-card__content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 8px 16px 10px;
   }
 }
 </style>
