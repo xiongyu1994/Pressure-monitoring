@@ -1,51 +1,5 @@
 <template>
   <div class="monitor-container">
-    <!-- 顶部操作栏 -->
-    <!-- <div class="header">
-      <h2>压力实时监控系统</h2>
-      <div class="address-switcher" data-html2canvas-ignore="true">
-        <span>当前设备：</span>
-        <button 
-          v-for="addr in [1, 2, 3]" 
-          :key="addr"
-          class="addr-btn"
-          :class="{ active: currentAddress === addr }"
-          @click="switchAddress(addr)"
-        >
-          地址 {{ addr }}
-        </button>
-      </div>
-      
-    </div> -->
-    <!-- <div class="actions">
-        <button 
-          class="action-btn calibrate-btn" 
-          @click="handleCalibrate"
-          :disabled="isCalibrating"
-          data-html2canvas-ignore="true"
-        >
-          {{ isCalibrating ? '⏳ 校准中...' : '🎯 零点校准' }}
-        </button>
-        <button 
-          class="action-btn pause-btn" 
-          :class="{ 'is-paused': isPaused }" 
-          @click="togglePause"
-          data-html2canvas-ignore="true"
-        >
-          {{ isPaused ? '▶ 恢复获取数据' : '⏸ 暂停获取数据' }}
-        </button>
-        
-        <button 
-          class="action-btn export-btn" 
-          @click="exportToPDF" 
-          :disabled="isExporting"
-          data-html2canvas-ignore="true"
-        >
-          {{ isExporting ? '生成中...' : '📄 导出 PDF 报告' }}
-        </button>
-      </div> -->
-    
-
     <!-- 降压密封模式：顶部操作条 -->
     <div v-if="mode === 'seal'" class="seal-top">
       <div class="seal-live">
@@ -70,33 +24,13 @@
         </div>
         <span class="rise-rate">升压速率：{{ riseRateText }} MPa/s</span>
         <span v-if="curveProgressText" class="curve-progress">{{ curveProgressText }}</span>
-        <span v-if="isPaused && !isExporting" class="live-paused">(已暂停)</span>
+        <span v-if="isPaused" class="live-paused">(已暂停)</span>
       </div>
       <!-- 其他模式（任务栏/预览/评论/设置）：沿用原「当前压力」标题 -->
       <n-space v-else-if="mode !== 'seal'" align="center">
-       <h3 style="color:#000">当前压力 (MPa) <span v-if="isPaused && !isExporting">(已暂停)</span></h3>
+       <h3 style="color:#000">当前压力 (MPa) <span v-if="isPaused">(已暂停)</span></h3>
        <p style="color:#2b5aa5;font-size:24px;font-weight: bold;">{{ displayPressure }}</p>
       </n-space>
-      <!-- <div>当前压力 (MPa) <span v-if="isPaused && !isExporting">(已暂停)</span></div>
-      <div class="val">{{ displayPressure }}</div> -->
-     
-      <!-- <div class="panel">
-        <div class="card" :class="{ alarm: isAlarm }">
-          <div>当前压力 (MPa) <span v-if="isPaused && !isExporting">(已暂停)</span></div>
-          <div class="val">{{ displayPressure }}</div>
-        </div>
-        <div class="card" :class="{ alarm: isAlarm }">
-          <div>设备状态</div>
-          <div class="val">
-            {{ (isPaused && !isExporting) ? '画面已冻结' : (isAlarm ? alarmMsg : '正常') }}
-          </div>
-        </div>
-        <div class="card">
-          <div>报告生成时间</div>
-          <div class="val time-val">{{ currentTime }}</div>
-        </div>
-      </div> -->
-
       <!-- 图表容器 + 右侧安全阀信息面板 -->
       <div class="chart-row">
         <div ref="chartRef" class="chart-box"></div>
@@ -132,19 +66,6 @@
           </div>
         </aside>
       </div>
-
-      <!-- 报告底部信息与二维码区域 -->
-      <!-- <div class="report-footer">
-        <div class="qr-box">
-          <img v-if="qrCodeUrl" :src="qrCodeUrl" alt="二维码" class="qr-img" />
-          <p>扫码查看设备详情</p>
-        </div>
-        <div class="footer-text">
-          <p>系统名称：压力智能监控平台</p>
-          <p>设备编号：PRESSURE-DEV-001</p>
-          <p>生成时间：{{ currentTime }}</p>
-        </div>
-      </div> -->
     </div>
 
     <!-- 降压密封模式：底部统计条 -->
@@ -169,7 +90,7 @@
 import { ref, onMounted, onUnmounted, computed, watch, watchEffect } from 'vue'
 import * as echarts from 'echarts'
 import html2canvas from 'html2canvas'
-import { jsPDF } from 'jspdf'
+
 import QRCode from 'qrcode'
 
 
@@ -180,10 +101,6 @@ const currentAddress = ref(2)
 // ================= 状态定义 =================
 const wsUrl = 'ws://localhost:8080' 
 const MAX_POINTS = 100
-const PRESSURE_MAX = 55
-// Y 轴自适应：压力接近 0 时 Y 轴固定 -0.2 ~ 1，曲线落在刚离开底轴的位置（约 1/6 高度）
-const NEAR_ZERO_THRESHOLD = 1
-const Y_MIN_NEGATIVE = -0.2
 const NEAR_ZERO_AXIS_MAX = 1 
 
 const chartRef = ref(null)
@@ -249,7 +166,7 @@ watchEffect(() => {
 // ================= 曲线记录抓取 =================
 // 抓取规则（操作设置「记录」双阈值，阈值基准 = 当前校验编号的整定压力 task.setPress）：
 //   实时压力升过「开始」阈值（如 70% → 0.7MPa）→ 起录并跟踪峰值（峰值自然达到整定压力附近）
-//   → 压力回落跌破「结束」阈值（如 50% → 0.5MPa）→ 完成一次抓取（峰值居中、铺满 0~100）
+//   → 压力回落跌破「结束」阈值（如 50% → 0.5MPa）→ 完成一次抓取（按原始采样比例铺满 0~100）
 //   每个校验单号总共抓取 3 次；抓取纯后台进行，不打断实时曲线。
 // 「开始/结束」均支持 %（按整定压力折算）或 MPa（直接值）；结束阈值应低于开始阈值。
 import { useSettingsStore, RANGE_CHANNELS, resolveEffectiveChannel } from '@/store/useSettingsStore'
@@ -257,9 +174,15 @@ import { dialog, message } from '@/utils/feedback'
 const settingsStore = useSettingsStore()
 
 const CURVE_COUNT = 3   // 每个校验单号总共抓取 3 次曲线记录
-const REC_CENTER = 50   // 峰值在 0~100 显示缓冲区中的居中位置
 
-const capturePhase = ref('idle') // idle 等待升压过「开始」阈值 | capturing 已起录等回落到「结束」阈值 | done 已抓满
+// 抓取状态机枚举（数字常量，避免裸字符串散落各处）
+const CAPTURE_PHASE = Object.freeze({
+  DONE: 1,       // 已抓满 CURVE_COUNT 条，停止抓取
+  IDLE: 2,       // 等待升压穿过「开始」阈值起录
+  CAPTURING: 3   // 已起录，等待降压跌破「结束」阈值完成本次抓取
+})
+
+const capturePhase = ref(CAPTURE_PHASE.IDLE)
 const curves = ref([])           // 当前校验单号已抓取的曲线记录（1~3 条）
 // 注意：抓取完全在后台进行，图表始终显示实时扫描曲线，不做任何切换/清屏，
 // 抓到的记录只存入 curves 供「预览」弹窗展示，实时曲线走势不受抓取影响。
@@ -267,7 +190,7 @@ const curves = ref([])           // 当前校验单号已抓取的曲线记录�
 let sampleLog = []          // 采样日志 {t, p}：滚动保留，起录时回溯窗口起点
 let pendingStartTime = 0    // 本次窗口起点（上穿「开始」阈值的时刻）
 let recSamples = []         // 本次记录的窗口采样
-let recPeakIdx = -1         // 峰值在窗口采样中的序号（用于居中）
+let recPeakIdx = -1         // 峰值在窗口采样中的序号（用于取峰值数值）
 
 // 抓取阈值：「%」按当前校验编号的整定压力（任务设定值）折算；「MPa」为直接值。
 // 返回 null 表示阈值无效（值非法或整定压力缺失），此时不抓取。
@@ -282,21 +205,15 @@ const captureThreshold = (kind) => {
   return sp * v / 100
 }
 
-// 把本次记录的采样拉伸重采样进 0~100 显示缓冲区：曲线铺满整个横轴不断开，峰值对齐中央位置。
-// 左段（起录→峰值）映射到 0~50，右段（峰值→结束）映射到 50~100，段内按比例线性插值。
-const buildCenteredCurve = () => {
+// 把本次记录的采样按原始时间比例重采样进 0~100 显示缓冲区：曲线铺满整个横轴不断开，
+// 峰值落在它实际发生的时刻（不刻意居中），每个采样点按其在窗口内的位置线性插值。
+const buildRecordCurve = () => {
   const out = new Array(BUFFER_LEN).fill(null)
   const n = recSamples.length
   if (!n) return out
-  const peakIdx = Math.min(Math.max(recPeakIdx, 0), n - 1)
   for (let slot = 0; slot <= MAX_POINTS; slot++) {
-    let idx
-    if (slot <= REC_CENTER) {
-      idx = peakIdx === 0 ? 0 : (slot / REC_CENTER) * peakIdx
-    } else {
-      const rightLen = n - 1 - peakIdx
-      idx = rightLen <= 0 ? n - 1 : peakIdx + ((slot - REC_CENTER) / (MAX_POINTS - REC_CENTER)) * rightLen
-    }
+    // 整段采样（起点→结束）等比映射到 0~MAX_POINTS
+    const idx = n === 1 ? 0 : (slot / MAX_POINTS) * (n - 1)
     const lo = Math.floor(idx)
     const hi = Math.ceil(idx)
     const v = lo === hi ? recSamples[lo] : recSamples[lo] + (recSamples[hi] - recSamples[lo]) * (idx - lo)
@@ -305,7 +222,7 @@ const buildCenteredCurve = () => {
   return out
 }
 
-// 完成一次抓取：窗口采样拉伸铺满 0~100（峰值居中），存入该单号的记录列表。
+// 完成一次抓取：窗口采样按原始比例铺满 0~100，存入该单号的记录列表。
 // 不切换图表——实时扫描曲线继续跑，记录数据仅供预览弹窗使用。
 const finishRecord = () => {
   // 窗口采样：起点 → 当前（含峰值后段），峰值序号取窗口内最大值位置
@@ -313,33 +230,33 @@ const finishRecord = () => {
   if (!recSamples.length) return
   recPeakIdx = recSamples.reduce((mi, p, i) => (p > recSamples[mi] ? i : mi), 0)
   const recPeak = recSamples[recPeakIdx]
-  const points = buildCenteredCurve()
+  const points = buildRecordCurve()
   const endTime = Date.now()
   const dur = Math.max((endTime - pendingStartTime) / 1000, 0)
   curves.value = [...curves.value, {
     no: curves.value.length + 1,              // 第几次曲线记录（1~3）
     orderCode: props.task?.orderCode || '',   // 校验编号
     peak: recPeak,                            // 本次峰值
-    points,                                   // 峰值居中、铺满全宽的曲线数据（0~100）
+    points,                                   // 按原始采样比例铺满全宽的曲线数据（0~100）
     startTime: pendingStartTime,
     endTime,
     dur: Math.round(dur * 10) / 10            // 记录时长（秒），预览/存盘 X 轴用
   }]
   emit('curves-change', { orderCode: props.task?.orderCode, curves: curves.value })
-  capturePhase.value = curves.value.length >= CURVE_COUNT ? 'done' : 'idle'
+  capturePhase.value = curves.value.length >= CURVE_COUNT ? CAPTURE_PHASE.DONE : CAPTURE_PHASE.IDLE
   // 结束阈值低于开始阈值：完成时压力已低于开始阈值，下一次升压穿过开始阈值才会再抓
 }
 
 // 每个压力采样驱动抓取状态机：升过「开始」阈值起录，跌破「结束」阈值完成一次抓取
 const processCapture = (rawPressure) => {
   if (!props.task || props.mode !== 'setPressure') return
-  if (capturePhase.value === 'done') return
+  if (capturePhase.value === CAPTURE_PHASE.DONE) return
   const now = Date.now()
   sampleLog.push({ t: now, p: rawPressure })
   if (sampleLog.length > 1200) sampleLog.splice(0, sampleLog.length - 1200)
 
   // 已起录：等待压力回落到「结束」阈值 → 完成一次抓取
-  if (capturePhase.value === 'capturing') {
+  if (capturePhase.value === CAPTURE_PHASE.CAPTURING) {
     const endTh = captureThreshold('end')
     if (endTh !== null && rawPressure <= endTh) finishRecord()
     return
@@ -357,7 +274,7 @@ const processCapture = (rawPressure) => {
       if (i === 0) startTime = sampleLog[0].t // 缓冲区内一直高于阈值，取最早一条
     }
     pendingStartTime = startTime
-    capturePhase.value = 'capturing'
+    capturePhase.value = CAPTURE_PHASE.CAPTURING
   }
 }
 
@@ -371,7 +288,7 @@ const deleteCurves = (nos) => {
     .map((c, i) => ({ ...c, no: i + 1 })) // 重新编号：删除第一次后，原第二/三次变为第一/二次
   emit('curves-change', { orderCode: props.task?.orderCode, curves: curves.value })
   // 恢复抓取：回到等待升压状态，压力重新升过「开始」阈值并回落到「结束」阈值后补抓下一条
-  capturePhase.value = 'idle'
+  capturePhase.value = CAPTURE_PHASE.IDLE
 }
 
 // 进度提示文案
@@ -379,7 +296,7 @@ const curveProgressText = computed(() => {
   if (!props.task || props.mode !== 'setPressure') return ''
   if (curves.value.length >= CURVE_COUNT) return `曲线记录已完成 ${CURVE_COUNT} 次`
   const next = curves.value.length + 1
-  if (capturePhase.value === 'capturing') {
+  if (capturePhase.value === CAPTURE_PHASE.CAPTURING) {
     const endTh = captureThreshold('end')
     return `曲线记录：第 ${next} 次记录中（等待降压到 ${endTh !== null ? endTh.toFixed(2) + ' MPa' : '结束阈值'}）`
   }
@@ -390,13 +307,13 @@ const curveProgressText = computed(() => {
 // 切换任务：该单号的曲线记录清零重新抓取
 watch(() => props.task, () => {
   curves.value = []
-  capturePhase.value = 'idle'
+  capturePhase.value = CAPTURE_PHASE.IDLE
   sampleLog = []
 })
 // 切走整定模式：取消进行中的抓取（已抓取完成的曲线保留）
 watch(() => props.mode, (m) => {
-  if (m !== 'setPressure' && capturePhase.value === 'capturing') {
-    capturePhase.value = 'idle'
+  if (m !== 'setPressure' && capturePhase.value === CAPTURE_PHASE.CAPTURING) {
+    capturePhase.value = CAPTURE_PHASE.IDLE
   }
 })
 
@@ -606,12 +523,9 @@ const seatOptions = computed(() => {
 
 // 压力相关数据
 const pressure = ref(null)
-const isAlarm = ref(false)
 const alarmMsg = ref('')
 const currentTime = ref(new Date().toLocaleString())
-const isExporting = ref(false) 
 const isPaused = ref(false) 
-const qrCodeUrl = ref('') 
 
 // ⚠️ 新增：校准状态
 const isCalibrating = ref(false)
@@ -695,25 +609,6 @@ const handleCalibrate = () => {
   })
 }
 
-// ================= 生成二维码逻辑 =================
-const generateQRCode = async () => {
-  try {
-    const qrContent = `https://www.baidu.com`
-    qrCodeUrl.value = await QRCode.toDataURL(qrContent, {
-      width: 120,
-      margin: 1,
-      color: { dark: '#000000', light: '#ffffff' }
-    })
-  } catch (err) {
-    console.error('生成二维码失败:', err)
-  }
-}
-
-// ================= 切换暂停状态 =================
-const togglePause = () => {
-  isPaused.value = !isPaused.value
-}
-
 // ================= ECharts 初始化 =================
 const initChart = () => {
   if (!chartRef.value) return
@@ -768,20 +663,6 @@ const initChart = () => {
     },
     // Y 轴：0 基线下 5 等分布置（上界随峰值棘轮增长），主刻度间带小刻度（压力表盘式）
     yAxis: buildYAxisPair(0, NEAR_ZERO_AXIS_MAX, NEAR_ZERO_AXIS_MAX / 5),
-    // yAxis: {
-    //   type: 'value',
-    //   name: '压力(MPa)',
-    //   nameLocation: 'middle',
-    //   nameGap: 45, 
-    //   nameTextStyle: { color: '#00FF00', fontSize: 14 },
-    //   // 👇 新增这两行，强制 Y 轴从 0 开始，且最大不超过 55
-    //   min: 0, 
-    //   max: PRESSURE_MAX, 
-    //   axisLine: { show: true, lineStyle: { color: '#00FF00', width: 1 } },
-    //   axisTick: { inside: true, lineStyle: { color: '#00FF00' } },
-    //   axisLabel: { color: '#00FF00', formatter: (value) => value.toFixed(3) },
-    //   splitLine: { show: true, lineStyle: { color: '#00FF00', type: 'solid', opacity: 0.3 } }
-    // },
     animation: false, 
     series: [
       { 
@@ -800,45 +681,6 @@ const handleResize = () => {
   if (chartInstance) chartInstance.resize()
 }
 
-// ================= PDF 导出核心逻辑 =================
-const exportToPDF = async () => {
-  if (!exportAreaRef.value) return
-  isExporting.value = true 
-
-  try {
-    await new Promise(resolve => setTimeout(resolve, 100))
-    const canvas = await html2canvas(exportAreaRef.value, {
-      scale: 2, useCORS: true, backgroundColor: '#f5f5f5' 
-    })
-    const imgData = canvas.toDataURL('image/png')
-    const pdf = new jsPDF('p', 'mm', 'a4')
-    const pdfWidth = pdf.internal.pageSize.getWidth()
-    const pdfHeight = (canvas.height * pdfWidth) / canvas.width
-    pdf.addImage(imgData, 'PNG', 0, 10, pdfWidth, pdfHeight)
-    pdf.save(`压力监控报告_${new Date().getTime()}.pdf`)
-  } catch (error) {
-    console.error('导出 PDF 失败:', error)
-  } finally {
-    isExporting.value = false 
-  }
-}
-
-// ================= 声音报警 =================
-let audioCtx = null
-const playBeep = () => {
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)()
-    if (audioCtx.state === 'suspended') audioCtx.resume()
-    const osc = audioCtx.createOscillator()
-    const gain = audioCtx.createGain()
-    osc.connect(gain)
-    gain.connect(audioCtx.destination)
-    osc.frequency.value = 800
-    gain.gain.value = 0.3
-    osc.start()
-    osc.stop(audioCtx.currentTime + 0.4)
-  } catch (e) { console.warn(e) }
-}
 
 // ================= WebSocket 逻辑 =================
 const connectWs = () => {
@@ -901,13 +743,7 @@ const connectWs = () => {
 
       // 曲线记录抓取状态机（按操作设置记录区间，每个校验单号抓 3 次）
       processCapture(rawPressure)
-
-      isAlarm.value = d.warn
-      alarmMsg.value = d.status
       currentTime.value = new Date().toLocaleString()
-      
-      if (d.warn) playBeep()
-
       // timeData.push(timeData.length)
       // pressureData.push(Number(d.pressure))
       // if (timeData.length > MAX_POINTS) {
@@ -969,7 +805,6 @@ const connectWs = () => {
 
   wsInstance.onclose = () => {
     pressure.value = null; 
-    isAlarm.value = true; 
     alarmMsg.value = 'WebSocket 连接断开'
     reconnectTimer = setTimeout(connectWs, 2000)
   }
@@ -980,8 +815,6 @@ defineExpose({ resetPeak, deleteCurves, handleCalibrate })
 onMounted(() => {
   initChart()
   connectWs()
-  // 传感器地址默认保持 2；选中整定校验单后由 watch(effectiveChannelNo) 按档位切换
-  generateQRCode()
   // 图表高度改为 flex 自适应后，监听容器尺寸变化自动重绘
   if (typeof ResizeObserver !== 'undefined' && chartRef.value) {
     resizeObserver = new ResizeObserver(() => handleResize())

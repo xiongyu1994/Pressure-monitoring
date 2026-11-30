@@ -13,8 +13,8 @@
 
         <div class="brand-features">
           <div class="feature"><span class="feature-dot"></span>Modbus RTU 实时数据采集</div>
-          <div class="feature"><span class="feature-dot"></span>压力曲线与超压报警</div>
-          <div class="feature"><span class="feature-dot"></span>校验记录与 PDF 报告</div>
+          <div class="feature"><span class="feature-dot"></span>压力曲线</div>
+          <div class="feature"><span class="feature-dot"></span>校验记录</div>
         </div>
 
         <p class="brand-foot">本地单机版 · 请授权后使用</p>

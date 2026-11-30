@@ -93,7 +93,7 @@ import { useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import { dialog } from '@/utils/feedback'
 import { useAuthStore } from '@/store/useAuthStore'
-import { useSettingsStore, resolveEffectiveChannel } from '@/store/useSettingsStore'
+import { useSettingsStore, resolveEffectiveChannel, RANGE_CHANNELS } from '@/store/useSettingsStore'
 import { submitTaskResult, fetchDoneCount } from '@/api/task'
 
 const router = useRouter()
@@ -243,8 +243,12 @@ const handleSave = async () => {
     const curve = taskCurves.value.find((x) => x.no === n)
     return curve && curve.peak !== null && curve.peak !== undefined ? Number(curve.peak) : null
   })
-  // 压力表信息（操作设置→压力表设定弹窗维护的第一行）
-  const g = settingsStore.gauges[0] || {}
+  // 压力表信息：表编号/有效期取第一张已登记表编号的行（压力表设定弹窗默认预填 15 行量程序列但无编号，
+  // 不能盲取第一行）；量程固定取操作设置里生效的量程档位（自动量程→按任务选档，手动→所选档位），
+  // 与推荐压力表量程/安装通道/传感器编号同一条规则
+  const gaugeList = settingsStore.gauges || []
+  const g = gaugeList.find((x) => x.num || x.num2) || null
+  const effRange = RANGE_CHANNELS.find((c) => c.no === sensorNo.value)?.value
   // 曲线记录时长（秒）：抓取窗口 起点→结束，X 轴按「时间(s)」展示
   const curveDur = (c) => {
     if (!c?.startTime || !c?.endTime) return null
@@ -274,13 +278,13 @@ const handleSave = async () => {
     // 要求整定/密封压力（工单要求值）
     setPress: currentTask.value.setPress ?? null,
     tightnessPress: currentTask.value.tightnessPress ?? null,
-    // 压力表信息
-    pressureGaugeNum: g.num || '',
-    pressureGaugeLifespan: g.life || '',
-    pressureGaugeNum2: g.num2 || '',
-    pressureGaugeLifespan2: g.life2 || '',
-    pressureGaugeAccuracy: g.accuracy || '',
-    pressureGaugeRange: g.range || '',
+    // 压力表信息（量程 = 操作设置生效量程档位值，如自动量程下 3.85MPa 工单 → 10）
+    pressureGaugeNum: g?.num || '',
+    pressureGaugeLifespan: g?.life || '',
+    pressureGaugeNum2: g?.num2 || '',
+    pressureGaugeLifespan2: g?.life2 || '',
+    pressureGaugeAccuracy: g?.accuracy || '',
+    pressureGaugeRange: effRange != null ? String(effRange) : '',
     // 校验设备信息
     deviceSn: auth.deviceSn || '',
     // 三次抓取的曲线数据（数值数组，B 端详情曲线图直接解析渲染）+ 各条记录时长（秒）

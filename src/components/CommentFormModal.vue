@@ -295,9 +295,9 @@ const applyStd = () => {
 }
 const cancelStd = () => { stdPopShow.value = false }
 
-// 表单数据
+// 表单数据（reportNo 打开时按当前任务校验编号回填）
 const formData = reactive({
-  reportNo: '2026113296',
+  reportNo: '',
   appearance: '合格',
   disassembly: '合格',
   standard: 'TSG 92-2026；GB/T12241-2021；GB/T12243-2021',
@@ -337,6 +337,8 @@ const MAINTENANCE_LABELS = {
 
 // 暴露给父组件调用
 const open = () => {
+  // 报告编号 = 当前任务的校验编号（orderCode），无任务时留空待手填
+  formData.reportNo = String(props.task?.orderCode || '')
   showModal.value = true
 }
 // 存盘时取填写的数据（Home.vue 提交 /c/task/result 用）

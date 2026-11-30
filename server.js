@@ -6,7 +6,6 @@ const portPath = 'COM3';
 const baudRate = 9600;
 const slaveId = 2;
 const DIVISOR = 1000;
-const PRESSURE_MAX = 10.0;
 
 // ================= 模拟压力数据（测试用，传感器未加压时开启） =================
 // 现在压力传感器没有加压，Modbus 读数一直是 0，无法看到数据曲线。
@@ -44,12 +43,8 @@ const startPollingTimer = () => {
       simPressure = (SIM_MAX * (1 - Math.cos(phase))) / 2;                                // 0→1→0 平滑循环
 
       const pressure = Number(simPressure.toFixed(2)); // 与真实数据一致：保留两位小数
-      const isWarn = pressure > PRESSURE_MAX;
-      const status = isWarn ? '超压报警' : '正常';
       broadcast({
         pressure,
-        status,
-        warn: isWarn,
         time: new Date().toLocaleTimeString()
       });
       return; // 模拟模式下不读 Modbus，直接下发下一帧
@@ -68,13 +63,8 @@ const startPollingTimer = () => {
       let pressure = rawValue / DIVISOR;
       // if (pressure < 0) pressure = 0; // 防止负压漂移
       pressure = Number(pressure.toFixed(2)); // 在源头保留两位小数
-      const isWarn = pressure > PRESSURE_MAX;
-      const status = isWarn ? '超压报警' : '正常';
-
       const result = {
         pressure,
-        status,
-        warn: isWarn,
         time: new Date().toLocaleTimeString()
       };
       broadcast(result);

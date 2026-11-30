@@ -69,6 +69,19 @@ export async function claimTask(id) {
   return apiPost('/c/task/claim', { id }, auth.token)
 }
 
+// 退回任务：检验中 → rejected（B 端校验退回页可见，可重新提交回待检验）
+// 返回 { orderCode, status }；原因必填，他人领取的单不可退
+export async function rejectTask(id, reason) {
+  if (!isRemoteAuth) {
+    // 本地演示模式：把对应假数据标记为退回
+    const t = MOCK_TASKS.find((item) => item.id === id)
+    if (t) t.status = 'rejected'
+    return { orderCode: t?.orderCode || '', status: 'rejected' }
+  }
+  const auth = useAuthStore()
+  return apiPost('/c/task/reject', { id, reason }, auth.token)
+}
+
 // 存盘：上传校验结果，工单进入后台待审核（audit），后端落 workorder_result 表并更新工单状态
 // payload 字段见 capi.php api_c_task_result 的 resultFields 白名单（camel / snake 均可）
 export async function submitTaskResult(id, payload) {

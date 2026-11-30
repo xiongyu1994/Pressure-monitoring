@@ -16,8 +16,34 @@
         当前需要校验的安全阀数目 <span class="highlight">{{ total }}</span> 个
       </div>
     </template>
-
+    <n-button style="margin-right: 10px;" @click="openReject">退回</n-button>
     <n-button type="primary" @click="startTuning">开始整定</n-button>
+
+    <!-- 退回原因弹窗：输入原因确认后，工单进入 B 端「校验退回」（rejected），可重新提交回待检验 -->
+    <n-modal
+      v-model:show="rejectShow"
+      preset="card"
+      title="退回任务"
+      style="width: 460px; max-width: 90vw;"
+      :bordered="false"
+      :closable="true"
+    >
+      <div class="reject-order">校验编号：{{ rejectRow?.orderCode || '--' }}</div>
+      <n-input
+        v-model:value="rejectReason"
+        type="textarea"
+        placeholder="请输入退回原因（必填）"
+        :rows="4"
+        maxlength="200"
+        show-count
+      />
+      <template #footer>
+        <n-space justify="end" :size="12">
+          <n-button @click="rejectShow = false">取消</n-button>
+          <n-button type="warning" :loading="rejectLoading" @click="confirmReject">确认退回</n-button>
+        </n-space>
+      </template>
+    </n-modal>
 
     <div class="modal-content">
       <!-- 顶部搜索栏 -->
@@ -47,6 +73,7 @@
         striped
         size="small"
         flex-height
+        :scroll-x="1620"
         :row-props="rowProps"
         :row-key="(row) => row.id"
       />
@@ -68,7 +95,7 @@
 <script setup>
 import { ref, reactive, computed } from 'vue'
 import { NModal, NSpace, NInput, NButton, NDataTable, useMessage } from 'naive-ui'
-import { fetchTaskList, claimTask } from '@/api/task'
+import { fetchTaskList, claimTask, rejectTask } from '@/api/task'
 
 // 控制弹窗显示
 const showModal = ref(false)
@@ -103,21 +130,19 @@ const pagination = reactive({
 
 // 表格列定义（字段名与后端 /c/task/list 返回一致）
 const columns = [
-  { title: '委托单位', key: 'custName', width: 260, ellipsis: { tooltip: true } },
+  { title: '委托单位', key: 'custName', width: 200, ellipsis: { tooltip: true } },
   { title: '安全阀型号', key: 'vavleModel', width: 110 },
-  { title: '校验编号', key: 'orderCode', width: 120 },
-  { title: '要求整定压力', key: 'setPress', width: 120 },
-  { title: '密封压力', key: 'tightnessPress', width: 100 },
-  { title: '公称通径(mm)', key: 'diameterNominal', width: 120 },
-  { title: '流道直径', key: 'seatSize', width: 100, render: (row) => row.seatSize || '/' },
-  { title: '工作压力', key: 'workingPress', width: 100 },
-  {
-    title: '状态',
-    key: 'status',
-    width: 90,
-    render: (row) => (row.status === 'inspection' ? '检验中' : row.status === 'wait' ? '待检验' : row.status || '')
-  },
-  { title: '校验员', key: 'inspector', width: 90, render: (row) => row.inspector || '-' }
+  { title: '校验编号', key: 'orderCode', width: 110 },
+  { title: '要求整定压力', key: 'setPress', width: 110 },
+  { title: '密封压力', key: 'tightnessPress', width: 90 },
+  { title: '公称通径(mm)', key: 'diameterNominal', width: 110 },
+  { title: '流道直径', key: 'seatSize', width: 90, render: (row) => row.seatSize || '/' },
+  { title: '工作压力', key: 'workingPress', width: 90 },
+  { title: '压力级别范围(小)', key: 'pressClassRangeMin', width: 130 },
+  { title: '压力级别范围(大)', key: 'pressClassRangeMax', width: 130 },
+  { title: '出厂编号', key: 'manuNo', width: 140, ellipsis: { tooltip: true } },
+  { title: '安全阀制造单位', key: 'manufacturer', width: 160, ellipsis: { tooltip: true } },
+  { title: '安全阀制造许可证号', key: 'licenseNo', width: 150, ellipsis: { tooltip: true } }
 ]
 
 // 加载任务列表
@@ -234,6 +259,49 @@ const startTuning = async () => {
   showModal.value = false
 }
 
+// ================= 退回任务 =================
+const rejectShow = ref(false)
+const rejectLoading = ref(false)
+const rejectReason = ref('')
+const rejectRow = ref(null)
+
+// 点「退回」：校验选中行后弹退回原因输入框
+const openReject = () => {
+  const row = tableData.value.find((item) => item.id === activeRowId.value)
+  if (!row) {
+    message.warning('请先在列表中选择一条任务')
+    return
+  }
+  if (row.status !== 'inspection') {
+    message.warning('仅「检验中」状态的任务可以退回')
+    return
+  }
+  rejectRow.value = row
+  rejectReason.value = ''
+  rejectShow.value = true
+}
+
+// 确认退回：原因必填，提交后该单进入 B 端校验退回（rejected），刷新列表
+const confirmReject = async () => {
+  const reason = rejectReason.value.trim()
+  if (!reason) {
+    message.warning('请输入退回原因')
+    return
+  }
+  rejectLoading.value = true
+  try {
+    await rejectTask(rejectRow.value.id, reason)
+    message.success(`已退回任务 ${rejectRow.value.orderCode}`)
+    rejectShow.value = false
+    rejectRow.value = null
+    loadData()
+  } catch (err) {
+    message.error(err.message || '退回失败')
+  } finally {
+    rejectLoading.value = false
+  }
+}
+
 // 暴露给父组件调用的方法
 const open = () => {
   showModal.value = true
@@ -244,6 +312,11 @@ defineExpose({ open, activeRowId })
 </script>
 
 <style scoped>
+.reject-order {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: #666;
+}
 .header-stats {
   font-size: 14px;
   color: #666;

@@ -18,21 +18,11 @@ const routes = [
     name: 'Home',
     component: () => import('../page/Home.vue')
   },
-  //测试
-  {
-    path: '/inspectionList',
-    name: 'InspectionList',
-    component: () => import('../page/InspectionList.vue')
-  },
+
   {
     path: '/pressure-industrial',
     name: 'PressureIndustrial',
     component: () => import('../components/PressureMonitorNew.vue')
-  },
-  {
-    path: '/pressure',
-    name: 'Pressure',
-    component: () => import('../components/PressureMonitor.vue')
   }
 ]
 
