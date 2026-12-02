@@ -89,9 +89,6 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed, watch, watchEffect } from 'vue'
 import * as echarts from 'echarts'
-import html2canvas from 'html2canvas'
-
-import QRCode from 'qrcode'
 
 
 
@@ -411,7 +408,7 @@ const riseRateText = computed(() => Math.max(pressureRate.value, 0).toFixed(2))
 
 // 生效量程档位序号（1~5）：统一使用 store 的选档规则（手动→所选档位；自动→按压力级别范围选最小覆盖档）
 const effectiveChannelNo = computed(() =>
-  resolveEffectiveChannel(settingsStore.autoRange, settingsStore.rangeChannel, props.task?.pressClassRangeMax)
+  resolveEffectiveChannel(settingsStore.autoRange, settingsStore.rangeChannel, props.task?.setPress)
 )
 
 // Y 轴上限（量程值 MPa）：由生效量程档位决定；档位无效时返回 null，Y 轴上限自适应
@@ -542,20 +539,23 @@ const BUFFER_LEN = MAX_POINTS + 1        // 0~100 共 101 个位置
 const chartBuffer = new Array(BUFFER_LEN).fill(null)
 let samplePos = 0                        // 下一个写入位置（= 当前横坐标）
 
-// ================= Y 轴（0 基线 + 峰值棘轮）=================
-// 与校验台软件一致：下界 0，上界 = 本次校验最高压力 × 1.05（0.01 网格平滑跟随），只升不降。
+// ================= Y 轴（负下界基线 + 峰值棘轮）=================
+// 下界基准 -0.25：初始压力 0 左右时，0 线位于图中下方约 1/5 处，曲线零点波动不贴底；
+// 出现更深负压力（零点漂移）时按最低点继续下移容纳负值，避免曲线被裁断；
+// 上界 = 本次校验最高压力 × 1.05（0.01 网格平滑跟随），只升不降。
 // 任务切换 / 重新校验时复位，避免上一单的大压力撑住本单 Y 轴。
 const Y_HEADROOM = 1.05   // 峰值上方留白 5%
+const AXIS_MIN_BASE = -0.25  // 下界基准（负值）：上界 1.0 时跨度 1.25，5 等分恰为 0.25/格，刻度整齐
 let yAxisMax = NEAR_ZERO_AXIS_MAX   // 当前上界（棘轮值）
-let yAxisMin = 0                    // 当前下界（正常 0）
+let yAxisMin = AXIS_MIN_BASE        // 当前下界（基准 -0.25，出现更深负值才下移）
 let yAxisSig = ''                   // 当前轴范围签名，变化时才重设 option
 
 const resetYAxis = () => {
   yAxisMax = NEAR_ZERO_AXIS_MAX
-  yAxisMin = 0
+  yAxisMin = AXIS_MIN_BASE
   yAxisSig = ''
   if (chartInstance) {
-    chartInstance.setOption({ yAxis: buildYAxisPair(0, NEAR_ZERO_AXIS_MAX, NEAR_ZERO_AXIS_MAX / 5) })
+    chartInstance.setOption({ yAxis: buildYAxisPair(AXIS_MIN_BASE, NEAR_ZERO_AXIS_MAX, (NEAR_ZERO_AXIS_MAX - AXIS_MIN_BASE) / 5) })
   }
 }
 
@@ -621,7 +621,8 @@ const initChart = () => {
       axisPointer: {
         type: 'cross',
         crossStyle: { color: '#00FF00', type: 'dashed', opacity: 0.5 },
-        // 十字指针在 Y 轴上的跟随标签：固定保留两位小数，避免出现 13.1951515… 这种长浮点
+        // 十字指针跟随标签的默认格式（Y 轴/压力用）：固定两位小数，避免长浮点；
+        // X 轴（时间秒）在 xAxis.axisPointer.label 单独覆盖为整数
         label: { formatter: ({ value }) => `${Number(value).toFixed(2)}` }
       },
     },
@@ -634,6 +635,8 @@ const initChart = () => {
       // 👇 关键：初始化时直接把 X 轴写死为 0 到 19 的数组
       data: Array.from({ length: MAX_POINTS + 1  }, (_, i) => i),
       boundaryGap: false,
+      // 十字指针在 X 轴上的跟随标签：时间（秒）显示整数，不带小数点
+      axisPointer: { label: { formatter: ({ value }) => `${Math.round(Number(value))}` } },
       axisLine: { onZero: false, lineStyle: { color: '#00FF00', width: 1 } },
       axisTick: {
        show: true,         // 确保显示刻度线
@@ -661,8 +664,8 @@ const initChart = () => {
       min: 0,
       max: MAX_POINTS 
     },
-    // Y 轴：0 基线下 5 等分布置（上界随峰值棘轮增长），主刻度间带小刻度（压力表盘式）
-    yAxis: buildYAxisPair(0, NEAR_ZERO_AXIS_MAX, NEAR_ZERO_AXIS_MAX / 5),
+    // Y 轴：下界基准 -0.25（0 线在图中下方约 1/5 处）5 等分（上界随峰值棘轮增长），主刻度间带小刻度（压力表盘式）
+    yAxis: buildYAxisPair(AXIS_MIN_BASE, NEAR_ZERO_AXIS_MAX, (NEAR_ZERO_AXIS_MAX - AXIS_MIN_BASE) / 5),
     animation: false, 
     series: [
       { 
@@ -761,8 +764,9 @@ const connectWs = () => {
       }
 
       if (chartInstance) {
-        // ===== Y 轴：0 基线 + 峰值棘轮 =====
-        // 下界固定 0（出现负漂移才跟随下移），上界 = 本次校验最高压力 × 1.05 取整到 0.01。
+        // ===== Y 轴：负下界基线 + 峰值棘轮 =====
+        // 下界基准 -0.25（初始 0 线在图中下方约 1/5 处，曲线不贴底；出现更深负漂移才继续下移），
+        // 上界 = 本次校验最高压力 × 1.05 取整到 0.01。
         // 上界只升不降：压力回落后曲线落在下半区，压降深度一眼可见。
         // 0.01 网格：升压过程中上界随实时压力平滑抬升（压力每 +0.01 上界跟着 +0.01 级别），
         // 第一条主刻度（跨度/5）如 0.65 → 0.66 → 0.67 连续变化，不再 0.1 跳档。
@@ -778,8 +782,9 @@ const connectWs = () => {
         if (targetMax > yAxisMax) {
           yAxisMax = Math.round(Math.ceil(targetMax * 100 - 1e-9)) / 100
         }
-        // 下界：小幅负漂移（>-0.05）忽略不计；明显负压时按最低点留余量下移（同样只降不升）
-        if (bufMin < -0.05) {
+        // 下界：出现负压力（如零点漂移 -0.01）就让 Y 轴下移容纳，避免负值点被裁切导致曲线在零线附近断续。
+        // 极小抖动（>-0.005）忽略；按最低点取整到 0.1 并留余量，同样只降不升。
+        if (bufMin < -0.005) {
           const targetMin = Math.floor(bufMin * Y_HEADROOM * 10) / 10
           if (targetMin < yAxisMin) yAxisMin = targetMin
         }

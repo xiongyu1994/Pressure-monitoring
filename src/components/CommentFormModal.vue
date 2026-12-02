@@ -203,7 +203,7 @@ const emit = defineEmits(['confirmed'])
 const settingsStore = useSettingsStore()
 // 当前生效量程（MPa）：与图表 Y 轴 / 操作设置弹窗同一条选档规则
 const effectiveRange = computed(() => {
-  const no = resolveEffectiveChannel(settingsStore.autoRange, settingsStore.rangeChannel, props.task?.pressClassRangeMax)
+  const no = resolveEffectiveChannel(settingsStore.autoRange, settingsStore.rangeChannel, props.task?.setPress)
   return RANGE_CHANNELS.find((c) => c.no === no)?.value ?? '--'
 })
 

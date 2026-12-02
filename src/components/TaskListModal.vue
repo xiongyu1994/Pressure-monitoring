@@ -4,7 +4,7 @@
     v-model:show="showModal"
     preset="card"
     title="任务列表"
-    style="width: 90vw; max-width: 1400px; height: 85vh;"
+    style="width: 95vw; max-width: 1500px; height: 85vh;"
     :bordered="false"
     :segmented="{ content: true }"
     :closable="true"
@@ -60,7 +60,7 @@
         </n-space>
       </div>
 
-      <!-- 数据表格 -->
+      <!-- 数据表格 --> 
       <n-data-table
         class="task-table"
         :columns="columns"
@@ -73,7 +73,7 @@
         striped
         size="small"
         flex-height
-        :scroll-x="1620"
+        :scroll-x="1800"
         :row-props="rowProps"
         :row-key="(row) => row.id"
       />
@@ -130,19 +130,19 @@ const pagination = reactive({
 
 // 表格列定义（字段名与后端 /c/task/list 返回一致）
 const columns = [
-  { title: '委托单位', key: 'custName', width: 200, ellipsis: { tooltip: true } },
-  { title: '安全阀型号', key: 'vavleModel', width: 110 },
-  { title: '校验编号', key: 'orderCode', width: 110 },
-  { title: '要求整定压力', key: 'setPress', width: 110 },
-  { title: '密封压力', key: 'tightnessPress', width: 90 },
-  { title: '公称通径(mm)', key: 'diameterNominal', width: 110 },
-  { title: '流道直径', key: 'seatSize', width: 90, render: (row) => row.seatSize || '/' },
-  { title: '工作压力', key: 'workingPress', width: 90 },
-  { title: '压力级别范围(小)', key: 'pressClassRangeMin', width: 130 },
-  { title: '压力级别范围(大)', key: 'pressClassRangeMax', width: 130 },
-  { title: '出厂编号', key: 'manuNo', width: 140, ellipsis: { tooltip: true } },
-  { title: '安全阀制造单位', key: 'manufacturer', width: 160, ellipsis: { tooltip: true } },
-  { title: '安全阀制造许可证号', key: 'licenseNo', width: 150, ellipsis: { tooltip: true } }
+  { title: '委托单位', key: 'custName', width: 210, ellipsis: { tooltip: true } },
+  { title: '安全阀型号', key: 'vavleModel', width: 120, ellipsis: { tooltip: true } },
+  { title: '校验编号', key: 'orderCode', width: 88 },
+  { title: '要求整定压力', key: 'setPress', width: 96 },
+  { title: '密封压力', key: 'tightnessPress', width: 76 },
+  { title: '公称通径(mm)', key: 'diameterNominal', width: 92 },
+  { title: '流道直径', key: 'seatSize', width: 72, render: (row) => row.seatSize || '/' },
+  { title: '工作压力', key: 'workingPress', width: 72 },
+  { title: '压力级别范围(小)', key: 'pressClassRangeMin', width: 106 },
+  { title: '压力级别范围(大)', key: 'pressClassRangeMax', width: 106 },
+  { title: '出厂编号', key: 'manuNo', width: 130, ellipsis: { tooltip: true } },
+  { title: '安全阀制造单位', key: 'manufacturer', width: 126, ellipsis: { tooltip: true } },
+  { title: '安全阀制造许可证号', key: 'licenseNo', width: 130, ellipsis: { tooltip: true } }
 ]
 
 // 加载任务列表
@@ -265,15 +265,11 @@ const rejectLoading = ref(false)
 const rejectReason = ref('')
 const rejectRow = ref(null)
 
-// 点「退回」：校验选中行后弹退回原因输入框
+// 点「退回」：选中行即可退回（待检验/检验中都可），弹退回原因输入框
 const openReject = () => {
   const row = tableData.value.find((item) => item.id === activeRowId.value)
   if (!row) {
     message.warning('请先在列表中选择一条任务')
-    return
-  }
-  if (row.status !== 'inspection') {
-    message.warning('仅「检验中」状态的任务可以退回')
     return
   }
   rejectRow.value = row
@@ -343,6 +339,13 @@ defineExpose({ open, activeRowId })
 .task-table {
   flex: 1;
   min-height: 0;
+
+  /* 13 列信息量大：字号调小 + 内边距收紧，让各列内容尽量完整展示不截断 */
+  :deep(.n-data-table-th),
+  :deep(.n-data-table-td) {
+    font-size: 11px;
+    padding: 5px 4px;
+  }
 }
 
 /* 选中行安全阀基本信息面板 */

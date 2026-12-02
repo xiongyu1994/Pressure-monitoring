@@ -1,8 +1,9 @@
 const ModbusRTU = require("modbus-serial");
 const WebSocket = require('ws');
+const { SerialPort } = require('serialport');
 
 // ================= 配置区 =================
-const portPath = 'COM3';
+const portPath = 'COM4';
 const baudRate = 9600;
 const slaveId = 2;
 const DIVISOR = 1000;
@@ -13,7 +14,7 @@ const DIVISOR = 1000;
 //   按正弦波形模拟——压力从 0 平滑升到 1 MPa，再平滑回落到 0，循环往复（无直线段、峰谷圆滑），
 //   用于测试数据曲线展示。
 // 传感器接好、正式校验时，把 SIMULATE_PRESSURE 改为 false 即可恢复读取真实传感器数据。
-const SIMULATE_PRESSURE = true;              // true=使用模拟压力测试曲线；false=读取真实传感器（Modbus）
+const SIMULATE_PRESSURE = false;              // true=使用模拟压力测试曲线；false=读取真实传感器（Modbus）
 const SIM_MAX = 4.5;                           // 模拟压力峰值 (MPa)
 const SIM_PERIOD = 30;                      // 一个完整周期（秒）：0 → 1 → 0
 const SIM_START = Date.now();                // 模拟起始时间，用于按时间计算正弦相位
@@ -184,11 +185,42 @@ async function connectSerial() {
   }
 }
 
+// ================= 启动时列出可用 COM 口 =================
+// 方便排查串口问题：一眼看到系统当前有哪些串口、配置的 portPath 在不在其中。
+// serialport 13 的 SerialPort.list() 返回 Promise<PortInfo[]>，PortInfo 含 path/friendlyName/manufacturer/serialNumber 等。
+async function listComPorts() {
+  try {
+    const ports = await SerialPort.list();
+    console.log('【串口检测】当前系统可用 COM 口：');
+    if (!ports.length) {
+      console.log('  （无）——请检查 USB 转串口是否插好、驱动是否安装。');
+      return;
+    }
+    ports.forEach((p) => {
+      // 标记出本服务配置的端口，多个串口时一眼分辨哪个是当前用的
+      const mark = p.path === portPath ? '  <== 当前配置' : '';
+      const desc = [p.friendlyName, p.manufacturer].filter(Boolean).join(' / ');
+      console.log(`  ${p.path}${mark}${desc ? '  (' + desc + ')' : ''}`);
+    });
+    const matched = ports.some((p) => p.path === portPath);
+    if (matched) {
+      console.log(`【串口检测】配置的 ${portPath} 在可用列表中。`);
+    } else {
+      console.warn(`【串口检测】警告：配置的 ${portPath} 不在可用列表中，请修改顶部 portPath 或检查串口设备。`);
+    }
+  } catch (e) {
+    console.error('【串口检测】获取串口列表失败：', e.message);
+  }
+}
+
 // ================= 服务启动入口 =================
 // 模拟模式（SIMULATE_PRESSURE=true）：传感器没接也能出数据——
 //   不连接串口（避免 COM3 打不开反复重连报错），直接启动 WS 轮询定时器，
 //   每秒广播一条正弦模拟压力（0 → SIM_MAX → 0 循环，见顶部配置区）。
 // 真实模式（SIMULATE_PRESSURE=false）：连接串口 → 成功后启动 Modbus 轮询。
+// 启动时先异步列出可用 COM 口（不阻塞主流程）
+void listComPorts();
+
 if (SIMULATE_PRESSURE) {
   console.log('【测试模式】未连接传感器，使用模拟压力数据（正弦波 0→1→0 循环）。');
   console.log('【测试模式】传感器接好后，把本文件顶部 SIMULATE_PRESSURE 改为 false 并重启本服务。');

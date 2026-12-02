@@ -7,7 +7,7 @@
               v-for="item in tabs"
               :key="item.name"
               class="tool-btn"
-              :class="{ active: activeKey === item.name, locked: isTabLocked(item) }"
+              :class="{ active: activeKey === item.name }"
               @click="handleOpenTaskModal(item)"
           >
               <n-icon size="20">
@@ -136,12 +136,13 @@ const verdictClass = computed(() => {
 })
 
 // ================= 工作流顺序控制 =================
-// 整定压力抓满 3 次 → 才能点「降压密封」；密封试验结束 → 才能点「填写评论」；填完评论 → 才能点「存盘」
+// 降压密封/填写评论/存盘按前置步骤控制：按钮不置灰（始终可点），但未满足条件时点击只弹提示并拦下，
+// 不进入对应模式/不提交。整定压力抓满 3 次 → 降压密封 → 密封试验结束 → 填写评论 → 存盘。
 const message = useMessage()
 const sealDone = ref(false)     // 降压密封试验已结束（PressureMonitorNew 上报）
 const commentDone = ref(false)  // 评论已填写确认（CommentFormModal 上报）
 
-// 按钮是否被工作流锁定 + 锁定原因提示
+// 前置条件是否满足（仅用于点击时拦截提示，不再控制按钮置灰样式）
 const isTabLocked = (item) => {
   if (item.name === 'seal') return taskCurves.value.length < 3
   if (item.name === 'comment') return !sealDone.value
@@ -180,7 +181,7 @@ const curveVerdictClass = (n) => {
 
 // 传感器编号：与生效量程档位一致（量程1~5 → 编号1~5），选档规则与 Y 轴/信息填写共用
 const sensorNo = computed(() =>
-  resolveEffectiveChannel(settingsStore.autoRange, settingsStore.rangeChannel, currentTask.value?.pressClassRangeMax)
+  resolveEffectiveChannel(settingsStore.autoRange, settingsStore.rangeChannel, currentTask.value?.setPress)
 )
 
 // 完成数量：当前操作员已完成（结果已提交）的工单数，后端数据库实时统计（GET /c/task/done）
@@ -442,16 +443,6 @@ const handleLogout = () => {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.2);
   //border-bottom: 3px solid #1890ff; /* 底部加个蓝条，更有工业软件的感觉 */
-}
-
-/* 工作流锁定状态：前置步骤未完成时置灰、不可点击 */
-.tool-btn.locked {
-  color: #6b7c92;
-  cursor: not-allowed;
-}
-.tool-btn.locked:hover {
-  color: #6b7c92;
-  background: transparent;
 }
 
 .user-area {

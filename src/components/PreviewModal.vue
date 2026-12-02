@@ -353,7 +353,7 @@ const chartEls = []
 const setChartRef = (el, i) => { chartEls[i] = el }
 let chartInstances = []
 
-// 曲线图表配置：绿色平滑曲线 + 浅色面积填充，Y 轴上限按峰值放大
+// 曲线图表配置：校验台风格，与首页实时曲线一致（黑底、绿色轴线网格、红色曲线、十字指针）
 // X 轴 = 时间(s)：101 个采样点均分曲线记录时长（存盘时记录，旧数据无时长按 10s 兜底）
 const getChartOption = (curve) => {
   const peak = Number(curve?.peak)
@@ -366,14 +366,10 @@ const getChartOption = (curve) => {
     : NaN)
   const xMax = Number.isFinite(dur) && dur > 0 ? Math.round(dur * 10) / 10 : 10
   return {
-    grid: { top: 10, right: 12, bottom: 36, left: 52 },
-    tooltip: {
-      trigger: 'axis',
-      formatter: (ps) => {
-        const p = ps[0]
-        return `时间 ${Number(p.data[0]).toFixed(1)}s<br/>压力 ${Number(p.data[1]).toFixed(3)} MPa`
-      }
-    },
+    backgroundColor: '#000000',
+    grid: { top: 12, right: 14, bottom: 40, left: 56 },
+    // 不展示鼠标悬停提示（含十字指针），曲线为静态展示
+    tooltip: { show: false },
     xAxis: {
       type: 'value',
       min: 0,
@@ -381,13 +377,14 @@ const getChartOption = (curve) => {
       name: '时间(s)',
       nameLocation: 'middle',
       nameGap: 20,
-      nameTextStyle: { color: '#333', fontSize: 11 },
-      axisLine: { show: true, lineStyle: { color: '#333' } },
+      nameTextStyle: { color: '#00FF00', fontSize: 11 },
+      axisLine: { show: true, lineStyle: { color: '#00FF00', width: 1 } },
+      axisTick: { show: true, inside: true, lineStyle: { color: '#00FF00' } },
       axisLabel: {
-        color: '#666', fontSize: 10,
-        formatter: (v) => (xMax >= 10 ? Math.round(v) : v.toFixed(1))
+        color: '#00FF00', fontSize: 10,
+        formatter: (v) => `${Math.round(Number(v))}` // X 轴时间一律整数秒，不带小数点
       },
-      splitLine: { show: true, lineStyle: { color: '#eee' } }
+      splitLine: { show: true, lineStyle: { color: '#00FF00', opacity: 0.3 } }
     },
     yAxis: {
       type: 'value',
@@ -397,10 +394,11 @@ const getChartOption = (curve) => {
       nameLocation: 'middle',
       nameRotate: 90,
       nameGap: 38,
-      nameTextStyle: { color: '#333', fontSize: 11 },
-      axisLine: { show: true, lineStyle: { color: '#333' } },
-      axisLabel: { color: '#666', fontSize: 10, formatter: (v) => v.toFixed(2) },
-      splitLine: { lineStyle: { color: '#eee' } }
+      nameTextStyle: { color: '#00FF00', fontSize: 11 },
+      axisLine: { show: true, lineStyle: { color: '#00FF00', width: 1 } },
+      axisTick: { show: true, inside: true, lineStyle: { color: '#00FF00' } },
+      axisLabel: { color: '#00FF00', fontSize: 10, formatter: (v) => v.toFixed(2) },
+      splitLine: { show: true, lineStyle: { color: '#00FF00', opacity: 0.3 } }
     },
     series: [
       {
@@ -409,8 +407,7 @@ const getChartOption = (curve) => {
         smooth: true,
         symbol: 'none',
         connectNulls: false,
-        lineStyle: { color: '#52c41a', width: 1.5 },
-        areaStyle: { color: 'rgba(82, 196, 26, 0.05)' } // 增加一点微弱的面积填充
+        lineStyle: { color: '#FF0000', width: 2 }
       }
     ]
   }

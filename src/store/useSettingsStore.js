@@ -18,13 +18,15 @@ export const RANGE_CHANNELS = [
 
 // 生效量程档位序号（1~5）——统一的选档规则，图表 Y 轴 / 操作设置弹窗 / 信息填写弹窗共用：
 //   手动量程（未勾自动量程）→ 用户所选档位
-//   自动量程 → 按任务压力级别范围上限选最小能覆盖的档位
-//   （0.50~0.70 → 量程1(1.6)；10~15 → 量程4(16)；无范围/超全档取最大档）
-export const resolveEffectiveChannel = (autoRange, rangeChannel, pressClassRangeMax) => {
+//   自动量程 → 按当前校验单整定压力 × 1.25 选第一个「严格大于」该值的档位
+//   （3.2×1.25=4.0 → 量程3(10)，因 4.0 不大于 4.0；3.8×1.25=4.75 → 量程3(10)；
+//     无整定压力/超全档取最大档）
+export const resolveEffectiveChannel = (autoRange, rangeChannel, setPress) => {
   if (!autoRange) return rangeChannel
-  const hi = Number(pressClassRangeMax)
-  if (!Number.isFinite(hi) || hi <= 0) return RANGE_CHANNELS[RANGE_CHANNELS.length - 1].no
-  const ch = RANGE_CHANNELS.find((c) => c.value >= hi)
+  const sp = Number(setPress)
+  if (!Number.isFinite(sp) || sp <= 0) return RANGE_CHANNELS[RANGE_CHANNELS.length - 1].no
+  const target = sp * 1.25
+  const ch = RANGE_CHANNELS.find((c) => c.value > target)
   return ch ? ch.no : RANGE_CHANNELS[RANGE_CHANNELS.length - 1].no
 }
 
