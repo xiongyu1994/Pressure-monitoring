@@ -16,21 +16,28 @@
     </div>
 
     <div class="export-area" ref="exportAreaRef">
-      <!-- 顶部操作条（整定压力模式，与校验台软件一致）：橙色实时压力块 + 升压速率 + 抓取进度 -->
-      <div v-if="mode === 'setPressure'" class="live-top">
-        <div class="live-badge">
-          <span class="live-label">实时压力MPa</span>
-          <span class="live-val">{{ displayPressure }}</span>
+      <!-- 顶部行：左侧模式内容 + 右侧「传感器地址」按钮，同一 flex 行内自动垂直居中，所有模式常驻 -->
+      <div class="top-row">
+        <!-- 整定压力模式，与校验台软件一致：橙色实时压力块 + 升压速率 + 抓取进度 -->
+        <div v-if="mode === 'setPressure'" class="live-top">
+          <div class="live-badge">
+            <span class="live-label">实时压力MPa</span>
+            <span class="live-val">{{ displayPressure }}</span>
+          </div>
+          <span class="rise-rate">升压速率：{{ riseRateText }} MPa/s</span>
+          <span v-if="curveProgressText" class="curve-progress">{{ curveProgressText }}</span>
+          <span v-if="isPaused" class="live-paused">(已暂停)</span>
         </div>
-        <span class="rise-rate">升压速率：{{ riseRateText }} MPa/s</span>
-        <span v-if="curveProgressText" class="curve-progress">{{ curveProgressText }}</span>
-        <span v-if="isPaused" class="live-paused">(已暂停)</span>
+        <!-- 其他模式（任务栏/预览/评论/设置）：沿用原「当前压力」标题 -->
+        <n-space v-else-if="mode !== 'seal'" align="center">
+         <h3 style="color:#000">当前压力 (MPa) <span v-if="isPaused">(已暂停)</span></h3>
+         <p style="color:#2b5aa5;font-size:24px;font-weight: bold;">{{ displayPressure }}</p>
+        </n-space>
+        <!-- 传感器地址切换按钮：margin-left:auto 推到右端，与左侧内容垂直居中 -->
+        <n-button size="small" type="warning" class="addr-switch-btn" @click="openAddressModal">
+          传感器地址：{{ currentAddress }}
+        </n-button>
       </div>
-      <!-- 其他模式（任务栏/预览/评论/设置）：沿用原「当前压力」标题 -->
-      <n-space v-else-if="mode !== 'seal'" align="center">
-       <h3 style="color:#000">当前压力 (MPa) <span v-if="isPaused">(已暂停)</span></h3>
-       <p style="color:#2b5aa5;font-size:24px;font-weight: bold;">{{ displayPressure }}</p>
-      </n-space>
       <!-- 图表容器 + 右侧安全阀信息面板 -->
       <div class="chart-row">
         <div ref="chartRef" class="chart-box"></div>
@@ -66,6 +73,34 @@
           </div>
         </aside>
       </div>
+
+      <!-- 手动切换传感器地址弹窗（teleport 到 body，放条件链外） -->
+      <n-modal
+        v-model:show="addressModalShow"
+        preset="card"
+        title="切换传感器地址"
+        style="width: 420px; max-width: 90vw;"
+        :bordered="false"
+        :closable="true"
+      >
+        <div style="color:#666;font-size:13px;line-height:1.7;margin-bottom:16px;">选择要连接的传感器通道（量程档位 1~5 对应地址 1~5）。切换后会清空当前曲线并重新采集。</div>
+        <n-radio-group v-model:value="addressModalPick" class="addr-radio-group">
+          <n-space vertical>
+            <n-radio
+              v-for="ch in RANGE_CHANNELS"
+              :key="ch.no"
+              :value="ch.no"
+              :label="`地址 ${ch.no} ｜ ${ch.label} (${ch.value} MPa)`"
+            />
+          </n-space>
+        </n-radio-group>
+        <template #footer>
+          <n-space justify="end" :size="12">
+            <n-button @click="addressModalShow = false">取消</n-button>
+            <n-button type="primary" @click="confirmAddressSwitch">确认切换</n-button>
+          </n-space>
+        </template>
+      </n-modal>
     </div>
 
     <!-- 降压密封模式：底部统计条 -->
@@ -561,20 +596,34 @@ const resetYAxis = () => {
 
 
 
-// 切换地址的方法
+// ================= 手动切换传感器地址（顶部按钮 → 弹窗选择） =================
+const addressModalShow = ref(false)
+const addressModalPick = ref(currentAddress.value)
+const openAddressModal = () => {
+  addressModalPick.value = currentAddress.value
+  addressModalShow.value = true
+}
+const confirmAddressSwitch = () => {
+  addressModalShow.value = false
+  switchAddress(Number(addressModalPick.value))
+}
+
+// 切换地址的方法（手动确认切换专用）
 const switchAddress = (addr) => {
-  if (currentAddress.value === addr) return // 如果点的还是当前地址，不处理
-  
+  if (!Number.isFinite(addr)) return
+
   if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
     message.warning('WebSocket 未连接，无法切换！')
     return
   }
 
-  // 更新当前地址
+  // 更新前端当前地址显示
   currentAddress.value = addr
-  
-  // 发送指令给后端
+
+  // 关键：确认切换后，无条件把选中的地址通过 ws 传给后端（后端据此 client.setID 切 Modbus 从机）。
+  // 不要因为「和当前地址相同」就短路跳过——否则弹窗里选回当前地址点确认时不会下发，用户会以为没传。
   wsInstance.send(JSON.stringify({ action: 'switchAddress', address: addr }))
+  console.log('[传感器地址] 确认切换，已通过 ws 发送 address =', addr)
   
   // 清空当前图表数据，避免不同量程的数据混在一起
   timeData.length = 0
@@ -669,7 +718,7 @@ const initChart = () => {
     animation: false, 
     series: [
       { 
-        name: '压力', type: 'line', smooth: true, symbol: 'none',
+        name: '压力', type: 'line', smooth: 0.5, symbol: 'none',
         lineStyle: { color: '#FF0000', width: 2 },
         data: chartBuffer
       }
@@ -799,7 +848,7 @@ const connectWs = () => {
           xAxis: { data: Array.from({ length: BUFFER_LEN }, (_, i) => i) },
           ...yOption,
           series: [{
-            name: '压力', type: 'line', smooth: true, symbol: 'none',
+            name: '压力', type: 'line', smooth: 0.5, symbol: 'none',
             lineStyle: { color: '#FF0000', width: 2 },
             data: chartBuffer
           }]
@@ -849,6 +898,18 @@ onUnmounted(() => {
   box-sizing: border-box;
   overflow: hidden;
 }
+/* 顶部行：左侧模式内容 + 右侧传感器地址按钮，同一 flex 行内自动垂直居中，所有模式常驻 */
+.top-row {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+/* 地址按钮推到右端，与左侧内容垂直居中 */
+.addr-switch-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
 .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
 h2 {color:#000}
 .actions { display: flex; gap: 10px; }
@@ -867,6 +928,7 @@ h2 {color:#000}
 .export-btn:hover { background-color: #40a9ff; }
 .export-btn:disabled { background-color: #ccc; cursor: not-allowed; }
 .export-area {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1146,28 +1208,4 @@ h2 {color:#000}
   to { background-color: #ff7875; }
 }
 
-.address-switcher {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: 20px;
-  color: #333;
-  font-weight: bold;
-}
-.addr-btn {
-  padding: 6px 16px;
-  border: 1px solid #1890ff;
-  background: #fff;
-  color: #1890ff;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: all 0.3s;
-}
-.addr-btn:hover {
-  background: #e6f7ff;
-}
-.addr-btn.active {
-  background: #1890ff;
-  color: #fff;
-}
 </style>

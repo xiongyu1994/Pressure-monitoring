@@ -188,6 +188,7 @@ import {
 } from 'naive-ui'
 import { AddOutline } from '@vicons/ionicons5'
 import { useSettingsStore, RANGE_CHANNELS, resolveEffectiveChannel } from '@/store/useSettingsStore'
+import { MAINTENANCE_TEXT, TEST_STATUS } from '@/constants/business'
 
 const props = defineProps({
   // 当前开始整定的任务行，自动量程按其压力级别范围选档
@@ -209,8 +210,8 @@ const effectiveRange = computed(() => {
 
 // 检查项下拉框数据
 const checkOptions = [
-  { label: '合格', value: '合格' },
-  { label: '不合格', value: '不合格' }
+  { label: TEST_STATUS.PASS, value: TEST_STATUS.PASS },
+  { label: TEST_STATUS.FAIL, value: TEST_STATUS.FAIL }
 ]
 
 // ================= 执行标准多选 =================
@@ -298,8 +299,8 @@ const cancelStd = () => { stdPopShow.value = false }
 // 表单数据（reportNo 打开时按当前任务校验编号回填）
 const formData = reactive({
   reportNo: '',
-  appearance: '合格',
-  disassembly: '合格',
+  appearance: TEST_STATUS.PASS,
+  disassembly: TEST_STATUS.PASS,
   standard: 'TSG 92-2026；GB/T12241-2021；GB/T12243-2021',
   remark: '无',
   newItem: '',
@@ -327,12 +328,12 @@ const handleSubmit = () => {
   })
 }
 
-// 维护检修多选值 → 中文文本（与 B 端「维护检修情况」多选项文案一致，以「；」连接）
+// 维护检修多选值 → 存储文本（与 B 端「维护检修情况」多选项文案一致，以「；」连接）
 const MAINTENANCE_LABELS = {
-  clean: '解体、清洗、除锈',
-  degrease: '请在投入运行时先脱脂',
-  check: '经解体、清洗、检查合格',
-  other: '其他'
+  clean: MAINTENANCE_TEXT.DISASSEMBLE_CLEAN,
+  degrease: MAINTENANCE_TEXT.DEGREASE_FIRST,
+  check: MAINTENANCE_TEXT.DISASSEMBLE_PASS,
+  other: MAINTENANCE_TEXT.OTHER
 }
 
 // 暴露给父组件调用

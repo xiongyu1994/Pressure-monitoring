@@ -12,6 +12,7 @@
       <!-- 1. 顶部查询条件 -->
       <div class="query-section">
         <div class="section-title">查询历史记录</div>
+        <n-space align="center">
         <n-form inline label-placement="left" :show-feedback="false" class="query-form">
           <n-form-item label="校验编码：">
             <n-input
@@ -43,11 +44,23 @@
             v-model:value="selectedId"
             class="record-select"
             :options="recordOptions"
-            :placeholder="loading ? '查询中…' : '暂无匹配的校验记录'"
-            :disabled="!recordOptions.length"
-          />
+            :placeholder="loading ? '查询中…' : '输入校验编号 / 单位名称搜索，或滚动加载更多'"
+            :disabled="loading && !recordOptions.length"
+            filterable
+            clearable
+            remote
+            :loading="loading"
+            :clear-filter-after-select="true"
+            @search="onRecordSearch"
+            @scroll="onRecordScroll"
+          >
+            <template #empty>
+              <div class="sel-empty">{{ loading ? '查询中…' : '无匹配的校验记录' }}</div>
+            </template>
+          </n-select>
           <span class="record-tip">{{ recordTip }}</span>
         </div>
+        </n-space>
       </div>
 
       <n-divider style="margin: 10px 0;" />
@@ -117,7 +130,7 @@
             <span class="cr-label">校验结论</span>
             <span
               class="cr-cell cr-conclusion"
-              :class="overallConclusion === '不合格' ? 'cr-fail' : (overallConclusion === '合格' ? 'cr-pass' : '')"
+              :class="overallConclusion === TEST_STATUS.FAIL ? 'cr-fail' : (overallConclusion === TEST_STATUS.PASS ? 'cr-pass' : '')"
             >{{ overallConclusion }}</span>
           </div>
           <div class="cr-row cr-maintain">
@@ -139,9 +152,9 @@
             <n-space align="center">
                 <n-button size="small" :disabled="!canPrev" @click="gotoRecord(0)">第一条</n-button>
                 <n-button size="small" :disabled="!canPrev" @click="gotoRecord(navIndex - 1)">上一条</n-button>
-                <span class="ab-pos">{{ recordOptions.length ? `${navPos}/${recordOptions.length}` : '--' }}</span>
+                <span class="ab-pos">{{ navOptions.length ? `${navPos}/${navOptions.length}` : '--' }}</span>
                 <n-button size="small" :disabled="!canNext" @click="gotoRecord(navIndex + 1)">下一条</n-button>
-                <n-button size="small" :disabled="!canNext" @click="gotoRecord(recordOptions.length - 1)">最后一条</n-button>
+                <n-button size="small" :disabled="!canNext" @click="gotoRecord(navOptions.length - 1)">最后一条</n-button>
             </n-space>
         </n-space>
       
@@ -159,6 +172,7 @@ import {
 import * as echarts from 'echarts'
 import { fetchHistoryList } from '../api/task'
 import { stageMarkText, markTcpAvailable, markTcpConfigPort } from '../utils/markTcp'
+import { TEST_STATUS, MAINTAIN_ITEM, MAINTAIN_OTHER_EMPTY, VERDICT_PENDING } from '../constants/business'
 
 // ================= 外部数据 =================
 // task：当前校验编号的任务行（Home 传入，/c/task/list 数据）；存盘后为 null
@@ -181,6 +195,14 @@ const selectedId = ref(null)
 // 当天/条件查不到记录、兜底展示最近一次时的说明（正常查询为空）
 const fallbackNote = ref('')
 
+// 下拉分页/远程搜索状态
+const HIST_PAGE_SIZE = 20
+const histPage = ref(1)
+const histTotal = ref(0)
+const hasMore = computed(() => historyList.value.length < histTotal.value)
+const histKeyword = ref('')          // 下拉远程搜索关键字（校验编号 / 单位名称）
+let searchTimer = null
+
 // 选中的历史记录：选中「当前校验（未存盘）」时为 null，走本地 props 数据
 const record = computed(() => {
   if (selectedId.value === CURRENT_KEY) return null
@@ -199,17 +221,11 @@ const fmtDate = (s) => {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
 }
 
-// 日期选择器时间戳 → Y-m-d（后端过滤参数）
-const pad2 = (n) => String(n).padStart(2, '0')
-const fmtDateParam = (ts) => {
-  const d = new Date(ts)
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-}
-
-// 下拉选项：当前校验（未存盘，有任务时才出现） + 查到的历史记录
+// 下拉选项：当前校验（未存盘，有任务时才出现） + 查到的历史记录 + 加载更多提示
+// 搜索关键字非空时不显示「当前校验」，只列匹配的远程结果
 const recordOptions = computed(() => {
   const opts = []
-  if (props.task) {
+  if (props.task && !histKeyword.value) {
     opts.push({ label: `当前校验（未存盘）｜${props.task.orderCode || '--'}`, value: CURRENT_KEY })
   }
   historyList.value.forEach((r) => {
@@ -219,6 +235,11 @@ const recordOptions = computed(() => {
       value: r.id
     })
   })
+  if (hasMore.value) {
+    opts.push({ label: `—— 已加载 ${historyList.value.length}/${histTotal.value} 条，滚动加载更多 ——`, value: '__more__', disabled: true })
+  } else if (historyList.value.length && !histKeyword.value) {
+    opts.push({ label: `—— 共 ${historyList.value.length} 条，已全部加载 ——`, value: '__end__', disabled: true })
+  }
   return opts
 })
 
@@ -230,11 +251,15 @@ const todayStart = () => {
 }
 
 const recordTip = computed(() => {
-  if (loading.value) return '正在查询…'
+  if (loading.value && !historyList.value.length) return '正在查询…'
   if (fallbackNote.value) return fallbackNote.value
   if (!historyList.value.length) return '未查询到校验记录'
-  const idx = recordOptions.value.findIndex((o) => o.value === selectedId.value)
-  return `共 ${historyList.value.length} 条历史记录${idx >= 0 ? `，当前第 ${idx + 1} 条` : ''}`
+  const total = histTotal.value || historyList.value.length
+  const loaded = hasMore.value ? `（已加载 ${historyList.value.length}）` : ''
+  // 「当前校验（未存盘）」不属于历史记录，只报总数；选中的历史项按其在 historyList 中的位置计数
+  if (selectedId.value === CURRENT_KEY) return `共 ${total} 条历史记录${loaded}`
+  const idx = historyList.value.findIndex((r) => r.id === selectedId.value)
+  return `共 ${total} 条历史记录${loaded}${idx >= 0 ? `，当前第 ${idx + 1} 条` : ''}`
 })
 
 // 校验日期：当天（当前任务未存盘时展示）
@@ -286,7 +311,7 @@ const info = computed(() => {
 
 // 维护检修说明：B 端提交结果时多选（解体、清洗、除锈 / 先脱脂 / 经解体检查合格 / 其他），
 // 存 workorder_result.maintenance_info（多项用「；」拼接），这里还原成复选框勾选状态（只读展示）
-const MAINTAIN_OPTIONS = ['解体、清洗、除锈', '先脱脂', '经解体检查合格', '其他']
+const MAINTAIN_OPTIONS = Object.values(MAINTAIN_ITEM)
 const maintainPicked = computed(() => {
   const raw = String(record.value?.maintenanceInfo || '').trim()
   if (!raw) return []
@@ -295,7 +320,7 @@ const maintainPicked = computed(() => {
 })
 const maintainOtherLabel = computed(() => {
   const raw = String(record.value?.maintenanceInfo || '').trim()
-  return raw ? '其他' : '其他：暂无'
+  return raw ? MAINTAIN_ITEM.OTHER : MAINTAIN_OTHER_EMPTY
 })
 
 // 整体校验结论：整行只显示一个结论。优先取存盘时的结论（与报告一致）；
@@ -304,18 +329,18 @@ const overallConclusion = computed(() => {
   const st = String(record.value?.testStatus || '').trim()
   if (st) return st
   const verdicts = displayCurves.value.map(verdictOf)
-  if (!verdicts.length) return '待判定'
-  return verdicts.every((v) => v === '合格') ? '合格' : '不合格'
+  if (!verdicts.length) return VERDICT_PENDING
+  return verdicts.every((v) => v === TEST_STATUS.PASS) ? TEST_STATUS.PASS : TEST_STATUS.FAIL
 })
 
 // 单条记录的单次校验结论：峰值落在要求整定压力 ±3% 内 → 合格，否则不合格（与整定压力判定同一规则）
 const verdictOf = (curve) => {
   const setP = Number(info.value.setPress)
   const peak = Number(curve?.peak)
-  if (!Number.isFinite(setP) || setP <= 0 || !Number.isFinite(peak)) return '待判定'
-  if (peak > setP * 1.03) return '不合格'
-  if (peak >= setP * 0.97) return '合格'
-  return '不合格'
+  if (!Number.isFinite(setP) || setP <= 0 || !Number.isFinite(peak)) return VERDICT_PENDING
+  if (peak > setP * 1.03) return TEST_STATUS.FAIL
+  if (peak >= setP * 0.97) return TEST_STATUS.PASS
+  return TEST_STATUS.FAIL
 }
 
 // 压力级别范围：压力级别下限 ~ 上限
@@ -382,7 +407,8 @@ const getChartOption = (curve) => {
       axisTick: { show: true, inside: true, lineStyle: { color: '#00FF00' } },
       axisLabel: {
         color: '#00FF00', fontSize: 10,
-        formatter: (v) => `${Math.round(Number(v))}` // X 轴时间一律整数秒，不带小数点
+        // 整秒显示整数；短曲线自适应刻度（0.2/0.4…）保留 1 位小数，避免取整后相邻刻度重复
+        formatter: (v) => { const n = Number(v); return Number.isInteger(n) ? `${n}` : n.toFixed(1) }
       },
       splitLine: { show: true, lineStyle: { color: '#00FF00', opacity: 0.3 } }
     },
@@ -404,7 +430,7 @@ const getChartOption = (curve) => {
       {
         data: (curve?.points || []).map((p, i) => [(i / 100) * xMax, p]),
         type: 'line',
-        smooth: true,
+        smooth: 0.5,
         symbol: 'none',
         connectNulls: false,
         lineStyle: { color: '#FF0000', width: 2 }
@@ -442,41 +468,50 @@ const onWinResize = () => {
 window.addEventListener('resize', onWinResize)
 onUnmounted(() => window.removeEventListener('resize', onWinResize))
 
-// 按当前查询条件拉一次
-const queryOnce = () => {
-  const range = dateRange.value
+// 按当前条件拉一次（带分页 / 下拉搜索关键字）
+// 注意：历史记录下拉暂时不受顶部「校验日期」过滤，始终展示全部历史；
+//       校验编码（orderCode）过滤保留，下拉搜索关键字（keyword）用于编号/单位名过滤。
+const queryOnce = (page = 1, keyword = '') => {
   return fetchHistoryList({
     orderCode: (queryCode.value || '').trim(),
-    dateStart: range && range[0] ? fmtDateParam(range[0]) : '',
-    dateEnd: range && range[1] ? fmtDateParam(range[1]) : '',
-    limit: 50
+    keyword,
+    page,
+    limit: HIST_PAGE_SIZE
   })
 }
 
-// 查询历史记录：preferCurrent=true 时优先选中「当前校验（未存盘）」
-// fallbackLatest=true（打开弹窗时）：当前条件（默认当天）查不到，就放开条件展示最近一次
-const loadHistory = async (preferCurrent = false, fallbackLatest = false) => {
+// 查询历史记录。
+//  append=false：重新查询（重置到第 1 页、清空已有列表）；append=true：加载下一页并追加。
+//  下拉数据不受顶部日期过滤；选中策略：有历史记录优先展示最新一条，无历史才回退「当前校验（未存盘）」。
+const loadHistory = async ({ append = false } = {}) => {
+  if (loading.value) return
   loading.value = true
-  fallbackNote.value = ''
+  if (!append) fallbackNote.value = ''
   try {
-    let list = (await queryOnce())?.list || []
-    if (!list.length && fallbackLatest && (dateRange.value || (queryCode.value || '').trim())) {
-      const latest = await fetchHistoryList({ limit: 50 })
-      if (latest?.list?.length) {
-        list = latest.list
-        fallbackNote.value = `未查询到符合条件的记录，已展示最近一次（${fmtDate(latest.list[0].inspectorTime)}）`
-      }
-    }
-    historyList.value = list
-    if (preferCurrent && props.task) {
-      selectedId.value = CURRENT_KEY
+    const page = append ? histPage.value + 1 : 1
+    const kw = histKeyword.value || ''
+    const res = await queryOnce(page, kw)
+    const list = res?.list || []
+    if (append) {
+      // 去重追加（按 id）
+      const ids = new Set(historyList.value.map((r) => r.id))
+      historyList.value = historyList.value.concat(list.filter((r) => !ids.has(r.id)))
     } else {
-      // 默认/查询后选中最新一条（后端已按校验时间倒序）
-      selectedId.value = historyList.value.length ? historyList.value[0].id : (props.task ? CURRENT_KEY : null)
+      historyList.value = list
+    }
+    histPage.value = page
+    if (res?.total != null) histTotal.value = res.total
+    else if (!append) histTotal.value = list.length
+    // 非追加时默认选中最新一条；追加加载不改变当前选中
+    if (!append) {
+      selectedId.value = historyList.value.length ? historyList.value[0].id : (props.task && !kw ? CURRENT_KEY : null)
     }
   } catch (e) {
-    historyList.value = []
-    selectedId.value = props.task ? CURRENT_KEY : null
+    if (!append) {
+      historyList.value = []
+      histTotal.value = 0
+      selectedId.value = props.task && !histKeyword.value ? CURRENT_KEY : null
+    }
     message.error(e.message || '查询校验记录失败')
   } finally {
     loading.value = false
@@ -484,20 +519,53 @@ const loadHistory = async (preferCurrent = false, fallbackLatest = false) => {
   }
 }
 
-// 点「查询」：按当前条件查，结果默认选最新一条。
+// 加载下一页（hasMore 由 list.length < total 推导；滚动触底时调用）
+const loadMore = () => {
+  if (hasMore.value && !loading.value) loadHistory({ append: true })
+}
+
+// 下拉远程搜索（防抖）；关键字变化后重置到第 1 页重新查询
+const onRecordSearch = (val) => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    const kw = String(val || '').trim()
+    if (kw === histKeyword.value) return
+    histKeyword.value = kw
+    histTotal.value = 0
+    loadHistory({ append: false })
+  }, 250)
+}
+
+// 下拉滚动触底加载更多：Naive UI on-scroll 回调参数是 { scrollTop, scrollHeight, clientHeight } 的比例或像素
+const onRecordScroll = (e) => {
+  if (!hasMore.value || loading.value) return
+  const el = e?.target
+  if (!el) return
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30
+  if (nearBottom) loadMore()
+}
+
+// 点「查询」：按顶部条件重新查，结果默认选最新一条。
 // 只按日期筛选时若查不到，兜底展示最近一次；指定了校验编码则如实显示查不到
-const doQuery = () => loadHistory(false, !(queryCode.value || '').trim())
+const doQuery = () => {
+  histKeyword.value = ''
+  loadHistory()
+}
 
 // ================= 记录翻页（第一条 / 上一条 / 下一条 / 最后一条） =================
-const navIndex = computed(() => recordOptions.value.findIndex((o) => o.value === selectedId.value))
+// 只统计真实可选记录：排除末尾「加载更多 / 已全部加载」等 disabled 提示项，
+// 避免总数多算 1、且「最后一条」误跳到提示项导致数据空白。
+const navOptions = computed(() => recordOptions.value.filter((o) => !o.disabled))
+const navIndex = computed(() => navOptions.value.findIndex((o) => o.value === selectedId.value))
 const navPos = computed(() => Math.max(navIndex.value, 0) + 1)
 const canPrev = computed(() => navIndex.value > 0)
-const canNext = computed(() => navIndex.value >= 0 && navIndex.value < recordOptions.value.length - 1)
+const canNext = computed(() => navIndex.value >= 0 && navIndex.value < navOptions.value.length - 1)
 const gotoRecord = (idx) => {
-  const opts = recordOptions.value
+  const opts = navOptions.value
   if (!opts.length || idx < 0 || idx >= opts.length) return
   selectedId.value = opts[idx].value
 }
+
 
 // ================= 打标数据导出（连续导出 / 导出为txt / 一键打标） =================
 const continuousExport = ref(false)
@@ -704,11 +772,15 @@ const open = () => {
   // 校验日期默认填当天
   dateRange.value = [todayStart(), todayStart()]
   historyList.value = []
+  histPage.value = 1
+  histTotal.value = 0
+  histKeyword.value = ''
+  if (searchTimer) clearTimeout(searchTimer)
   fallbackNote.value = ''
   continuousExport.value = false
   selectedId.value = props.task ? CURRENT_KEY : null
   nextTick(() => initCharts())
-  loadHistory(true, true)
+  loadHistory()
 }
 
 defineExpose({ open })
@@ -788,6 +860,12 @@ $border-color: #e8e8e8;
       font-size: 12px;
       color: $text-label;
       white-space: nowrap;
+    }
+    .sel-empty {
+      padding: 10px 0;
+      text-align: center;
+      font-size: 13px;
+      color: $text-label;
     }
   }
 

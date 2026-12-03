@@ -17,7 +17,7 @@
       </div>
     </template>
     <n-button style="margin-right: 10px;" @click="openReject">退回</n-button>
-    <n-button type="primary" @click="startTuning">开始整定</n-button>
+    <n-button type="primary" @click="startTuningThrottled">开始整定</n-button>
 
     <!-- 退回原因弹窗：输入原因确认后，工单进入 B 端「校验退回」（rejected），可重新提交回待检验 -->
     <n-modal
@@ -96,6 +96,7 @@
 import { ref, reactive, computed } from 'vue'
 import { NModal, NSpace, NInput, NButton, NDataTable, useMessage } from 'naive-ui'
 import { fetchTaskList, claimTask, rejectTask } from '@/api/task'
+import { throttle } from '@/utils/debounce'
 
 // 控制弹窗显示
 const showModal = ref(false)
@@ -258,6 +259,10 @@ const startTuning = async () => {
   emit('sendTask', { taskId: row.id, task: row })
   showModal.value = false
 }
+
+// 开始整定按钮节流：首次点击立即执行，冷却期（1.5s）内的连点/抖动点击直接丢弃，
+// 避免重复调用领取接口、重复 emit 任务。冷却期覆盖领取请求 + 关窗所需时间。
+const startTuningThrottled = throttle(startTuning, 1500)
 
 // ================= 退回任务 =================
 const rejectShow = ref(false)

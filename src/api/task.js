@@ -4,6 +4,7 @@
 // 返回 { list, total, page, limit }，list 字段见 capi.php 的 api_c_task_list。
 import { useAuthStore } from '@/store/useAuthStore'
 import { apiGet, apiPost, isRemoteAuth } from './auth'
+import { TEST_STATUS } from '@/constants/business'
 
 // 本地演示数据（未配置后端时使用）
 const MOCK_TASKS = [
@@ -106,12 +107,15 @@ export async function fetchDoneCount() {
 }
 
 // 历史校验记录（校验记录预览弹窗）：默认按校验时间倒序，第一条即最近一次校验记录
-// GET /c/history/list?orderCode=&dateStart=&dateEnd=&limit=
-// 返回 { list: [{ id, orderCode, inspectorTime, 设备信息…, curves: [{ no, peak, points }] }], total }
+// GET /c/history/list?orderCode=&custName=&dateStart=&dateEnd=&page=&limit=
+// 返回 { list: [{ id, orderCode, inspectorTime, 设备信息…, curves: [{ no, peak, points }] }], total, page, limit }
 export async function fetchHistoryList({
   orderCode = '',
+  custName = '',
+  keyword = '',
   dateStart = '',
   dateEnd = '',
+  page = 1,
   limit = 50
 } = {}) {
   if (!isRemoteAuth) {
@@ -138,13 +142,15 @@ export async function fetchHistoryList({
       pressClassRangeMin: '0.5',
       pressClassRangeMax: '0.7',
       testMedia: '空气',
-      testStatus: '合格',
+      testStatus: TEST_STATUS.PASS,
       note: '',
       curves: [1, 2, 3].map((no) => ({ no, peak: Number(t.setPress) || 0.8, points: mockCurve(Number(t.setPress) || 0.8), dur: 12.4 + no * 0.7 }))
     }))
     const match = (v, k) => !k || String(v || '').toLowerCase().includes(k.toLowerCase())
-    return { list: list.filter((r) => match(r.orderCode, orderCode)), total: list.length }
+    const filtered = list.filter((r) => match(r.orderCode, orderCode) && match(r.custName, custName)
+      && (!keyword || match(r.orderCode, keyword) || match(r.custName, keyword)))
+    return { list: filtered, total: filtered.length, page: 1, limit }
   }
   const auth = useAuthStore()
-  return apiGet('/c/history/list', { orderCode, dateStart, dateEnd, limit }, auth.token)
+  return apiGet('/c/history/list', { orderCode, custName, keyword, dateStart, dateEnd, page, limit }, auth.token)
 }

@@ -95,6 +95,8 @@ import { dialog } from '@/utils/feedback'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useSettingsStore, resolveEffectiveChannel, RANGE_CHANNELS } from '@/store/useSettingsStore'
 import { submitTaskResult, fetchDoneCount } from '@/api/task'
+import { throttle } from '@/utils/debounce'
+import { TEST_STATUS } from '@/constants/business'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -258,7 +260,7 @@ const handleSave = async () => {
   }
   const payload = {
     // 校验结果：合格/不合格（评论表单的结论）
-    testStatus: c.isPass === 'fail' ? '不合格' : '合格',
+    testStatus: c.isPass === 'fail' ? TEST_STATUS.FAIL : TEST_STATUS.PASS,
     // 三次整定压力实测值
     ...(peaks[0] !== null ? { testingPressure1: peaks[0] } : {}),
     ...(peaks[1] !== null ? { testingPressure2: peaks[1] } : {}),
@@ -335,6 +337,10 @@ const submitSave = async (payload) => {
   }
 }
 
+// 存盘按钮节流：首次点击立即弹确认框，冷却期（1.5s）内的连点/抖动点击直接丢弃，
+// 避免连点弹出多个确认框、或确认后重复提交；与 submitSave 内的 saving 锁形成双保险。
+const handleSaveThrottled = throttle(handleSave, 1500)
+
 const handleOpenTaskModal = (item) => {
     // 工作流锁定：未满足前置步骤时提示并拦下，不进入该模式
     if (isTabLocked(item)) {
@@ -348,7 +354,7 @@ const handleOpenTaskModal = (item) => {
     }
     // 存盘：提交校验结果（不切换左侧图表模式，提交成功后清空当前任务）
     if (item.name === 'save') {
-        handleSave()
+        handleSaveThrottled()
         return
     }
     activeKey.value = item.name

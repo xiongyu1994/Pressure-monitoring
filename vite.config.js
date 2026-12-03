@@ -8,7 +8,8 @@ import path from 'path' // 需要引入 path 模块
 // https://vite.dev/config/
 export default defineConfig({
   server: {
-    host: '0.0.0.0'
+    host: '0.0.0.0',
+    open: true,
   },
   plugins: [
     vue(),
