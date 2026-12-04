@@ -1,0 +1,8 @@
+version: 0.0.0
+files:
+  - url: '--setup-0.0.0.exe'
+    sha512: 4aIfIw5T6FOdGD6wjiDy+AEwdojMiuOlILkQj0d0AQBjYM7eE1bQk5f1JbyoB9BRb8UGsOQ6BUz4n8wWprsFdw==
+    size: 147501891
+path: '--setup-0.0.0.exe'
+sha512: 4aIfIw5T6FOdGD6wjiDy+AEwdojMiuOlILkQj0d0AQBjYM7eE1bQk5f1JbyoB9BRb8UGsOQ6BUz4n8wWprsFdw==
+releaseDate: '2026-12-04T02:49:45.318Z'

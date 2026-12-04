@@ -12,7 +12,6 @@
       <!-- 1. 顶部查询条件 -->
       <div class="query-section">
         <div class="section-title">查询历史记录</div>
-        <n-space align="center">
         <n-form inline label-placement="left" :show-feedback="false" class="query-form">
           <n-form-item label="校验编码：">
             <n-input
@@ -60,7 +59,6 @@
           </n-select>
           <span class="record-tip">{{ recordTip }}</span>
         </div>
-        </n-space>
       </div>
 
       <n-divider style="margin: 10px 0;" />

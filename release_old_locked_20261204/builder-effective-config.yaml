@@ -1,0 +1,22 @@
+directories:
+  output: release
+  buildResources: build
+appId: com.yourcompany.pressuremonitor
+productName: 压力监控系统
+files:
+  - filter:
+      - dist/**/*
+      - electron-main.js
+      - server.js
+win:
+  target: nsis
+  icon: public/favicon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+asar: false
+asarUnpack:
+  - '**/node_modules/serialport/**'
+  - '**/node_modules/@serialport/**'
+electronVersion: 45.2.1

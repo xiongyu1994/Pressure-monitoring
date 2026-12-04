@@ -11,9 +11,22 @@ importers:
       '@serialport/parser-readline':
         specifier: ^13.0.0
         version: 13.0.0
+      modbus-serial:
+        specifier: ^8.0.25
+        version: 8.0.25(supports-color@7.2.0)
+      serialport:
+        specifier: ^13.0.0
+        version: 13.0.0(supports-color@7.2.0)
+      ws:
+        specifier: ^8.22.0
+        version: 8.22.1
+    devDependencies:
       '@vicons/ionicons5':
         specifier: ^0.13.0
         version: 0.13.0
+      '@vitejs/plugin-vue':
+        specifier: ^6.0.10
+        version: 6.0.10(vite@8.3.5(@types/node@26.6.6)(jiti@2.7.0)(sass@1.108.1))(vue@3.5.44)
       axios:
         specifier: ^1.21.0
         version: 1.21.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
@@ -23,40 +36,21 @@ importers:
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
-      jspdf:
-        specifier: ^4.2.1
-        version: 4.2.1
-      modbus-serial:
-        specifier: ^8.0.25
-        version: 8.0.25(supports-color@7.2.0)
-      pinia:
-        specifier: ^4.1.0
-        version: 4.1.0(@vue/devtools-api@8.2.1)(vue@3.5.44)
-      serialport:
-        specifier: ^13.0.0
-        version: 13.0.0(supports-color@7.2.0)
-      vue:
-        specifier: ^3.5.44
-        version: 3.5.44
-      vue-router:
-        specifier: ^4.6.4
-        version: 4.6.4(vue@3.5.44)
-      ws:
-        specifier: ^8.22.0
-        version: 8.22.1
-    devDependencies:
-      '@vitejs/plugin-vue':
-        specifier: ^6.0.10
-        version: 6.0.10(vite@8.3.5(@types/node@26.6.6)(jiti@2.7.0)(sass@1.108.1))(vue@3.5.44)
       electron:
         specifier: ^45.2.1
         version: 45.2.1(supports-color@7.2.0)
       electron-builder:
         specifier: ^26.18.0
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@7.2.0)
+      jspdf:
+        specifier: ^4.2.1
+        version: 4.2.1
       naive-ui:
         specifier: ^2.45.3
         version: 2.45.3(vue@3.5.44)
+      pinia:
+        specifier: ^4.1.0
+        version: 4.1.0(@vue/devtools-api@8.2.1)(vue@3.5.44)
       sass:
         specifier: ^1.108.1
         version: 1.108.1
@@ -69,6 +63,12 @@ importers:
       vite:
         specifier: ^8.3.5
         version: 8.3.5(@types/node@26.6.6)(jiti@2.7.0)(sass@1.108.1)
+      vue:
+        specifier: ^3.5.44
+        version: 3.5.44
+      vue-router:
+        specifier: ^4.6.4
+        version: 4.6.4(vue@3.5.44)
 
 packages:
 

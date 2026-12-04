@@ -4,3 +4,11 @@ dist/
 .env.local
 .tmp-video
 .tmp-tpl
+.workbuddy/
+release-new/
+release_build/
+release_final/
+release_new_build/
+release_sizeopt/
+release_sizeopt2/
+
